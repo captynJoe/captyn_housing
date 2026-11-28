@@ -893,7 +893,8 @@ function isLandlordViewAvailableForRole(view) {
             normalizedView === "rent" ||
             normalizedView === "balances" ||
             normalizedView === "applications" ||
-            normalizedView === "reports");
+            normalizedView === "reports" ||
+            normalizedView === "followup");
     }
     if (isStaffRole()) {
         return normalizedView !== "settings";
@@ -1315,7 +1316,8 @@ function setActiveLandlordView(nextView, options = {}) {
         normalizedView === "expenses" ||
         normalizedView === "balances" ||
         normalizedView === "reports" ||
-        normalizedView === "performance"
+        normalizedView === "performance" ||
+        normalizedView === "followup"
         ? normalizedView
         : "overview";
     const targetView = isLandlordViewAvailableForRole(requestedTargetView)
@@ -2222,6 +2224,145 @@ function getResidentOperationalArrearsKsh(resident, utilitySummary = null) {
         utilityArrearsKsh +
         getResidentExpenseBalanceKsh(resident));
 }
+const FOLLOW_UP_GROUPS = [
+    { key: "act", title: "Act now" },
+    { key: "warn", title: "Warn" },
+    { key: "remind", title: "Remind" },
+    { key: "waiting", title: "Waiting" }
+];
+function followUpDay(value) {
+    const time = typeof value === "number" ? value : Date.parse(String(value ?? ""));
+    return Number.isFinite(time)
+        ? new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "Africa/Nairobi" }).format(new Date(time))
+        : "";
+}
+function buildFollowUpRows() {
+    const rentByHouse = new Map(getRowsForFocusedBuilding(state.rentStatus).map((item) => [`${getRecordBuildingId(item)}::${normalizeHouse(item.houseNumber)}`, item]));
+    const now = Date.now();
+    return dedupeResidentDirectoryRows(getRowsForFocusedBuilding(state.residentDirectory))
+        .filter((resident) => resident?.hasActiveResident && canDisplayResidentBilling(resident))
+        .map((resident) => {
+        const rent = rentByHouse.get(`${getRecordBuildingId(resident)}::${normalizeHouse(resident.houseNumber)}`);
+        const month = rent?.rentMonth;
+        const monthlyRentKsh = getResidentMonthlyRentKsh(resident);
+        const rentOwedKsh = month
+            ? (Number(month.dueKsh) || 0) + (Number(month.penaltyDueKsh) || 0) + (Number(month.earlierDueKsh) || 0)
+            : getResidentCurrentRentDueKsh(resident) + getResidentRentArrearsKsh(resident);
+        const stage = String(month?.stage ?? resident.rentStage ?? "");
+        const dueAt = Date.parse(String(month?.dueDate ?? ""));
+        const daysPastDue = Number.isFinite(dueAt) ? Math.floor((now - dueAt) / 86_400_000) : null;
+        const summary = getResidentUtilityRoomSummary(resident);
+        const utilityOverdueKsh = Math.max(getResidentUtilityArrearsKsh(resident), utilityAmount(summary?.overdueBalanceKsh));
+        const depositDueKsh = getResidentDepositDueKsh(resident);
+        const depositToCheck = resident.depositNeedsCheck === true;
+        const promise = resident.rentPromise ?? null;
+        let group = "";
+        let reason = "";
+        if (rentOwedKsh > 0 && promise?.status === "missed") {
+            group = "act";
+            reason = `Promised to pay by ${followUpDay(promise.promisedDate)} — not paid`;
+        }
+        else if (rentOwedKsh > 0 && promise?.status === "active") {
+            group = "waiting";
+            reason = `Promised to pay by ${followUpDay(promise.promisedDate)}`;
+        }
+        else if (rentOwedKsh > 0 && stage === "late") {
+            group = rentOwedKsh >= monthlyRentKsh / 2 ? "act" : "warn";
+            reason = month?.earlierDueKsh > 0 ? "Rent owed from earlier months" : `Rent late${daysPastDue != null ? ` · ${daysPastDue} days` : ""}`;
+        }
+        else if (rentOwedKsh > 0 && stage === "overdue") {
+            group = "warn";
+            reason = `Rent overdue · grace ends ${followUpDay(dueAt + 9 * 86_400_000)}`;
+        }
+        else if (utilityOverdueKsh > 0) {
+            group = "warn";
+            reason = "Water bill overdue";
+        }
+        else if (rentOwedKsh > 0 && stage === "due") {
+            group = "remind";
+            reason = `Rent due · pay by ${followUpDay(dueAt + 4 * 86_400_000)}`;
+        }
+        else if (rentOwedKsh > 0 && stage === "upcoming" && Number.isFinite(dueAt) && dueAt - now <= 3 * 86_400_000) {
+            group = "remind";
+            reason = `Rent due ${followUpDay(dueAt)}`;
+        }
+        else if (depositDueKsh > 0 || depositToCheck) {
+            group = "waiting";
+            reason = depositToCheck ? "Deposit to check" : "Deposit owed";
+        }
+        if (!group)
+            return null;
+        const owes = [
+            rentOwedKsh > 0 ? `Rent ${formatCurrency(rentOwedKsh)}` : "",
+            utilityOverdueKsh > 0 ? `Water ${formatCurrency(utilityOverdueKsh)}` : "",
+            depositDueKsh > 0 ? `Deposit ${formatCurrency(depositDueKsh)}` : ""
+        ].filter(Boolean);
+        return {
+            group,
+            reason,
+            owes,
+            totalKsh: rentOwedKsh + utilityOverdueKsh + depositDueKsh,
+            buildingId: resident.buildingId,
+            houseNumber: resident.houseNumber,
+            name: getResidentDisplayName(resident),
+            phone: String(resident.residentPhone ?? "").trim()
+        };
+    })
+        .filter(Boolean);
+}
+function renderFollowUp() {
+    const rows = buildFollowUpRows();
+    const count = (key) => rows.filter((row) => row.group === key).length;
+    const urgent = count("act") + count("warn");
+    const navCount = document.getElementById("followup-nav-count");
+    if (navCount) {
+        navCount.hidden = urgent === 0;
+        navCount.textContent = String(urgent);
+    }
+    const alert = document.getElementById("followup-dashboard-alert");
+    if (alert instanceof HTMLButtonElement) {
+        alert.hidden = urgent === 0;
+        alert.textContent = `Follow up: ${count("act")} to act on · ${count("warn")} to warn · Open`;
+    }
+    const list = document.getElementById("followup-list");
+    if (!(list instanceof HTMLElement))
+        return;
+    if (rows.length === 0) {
+        list.innerHTML = '<p class="status-text">Nobody to follow up. Everyone is paid up.</p>';
+        return;
+    }
+    const phoneDigits = (phone) => phone.replace(/[^\d]/g, "").replace(/^0/, "254");
+    list.innerHTML = FOLLOW_UP_GROUPS.map((group) => {
+        const groupRows = rows.filter((row) => row.group === group.key).sort((a, b) => b.totalKsh - a.totalKsh);
+        if (groupRows.length === 0)
+            return "";
+        return `<section class="followup-group is-${group.key}">
+      <h3>${escapeHtml(group.title)} <span>${groupRows.length}</span></h3>
+      ${groupRows.map((row) => `
+        <article class="followup-row">
+          <div class="followup-who">
+            <strong>House ${escapeHtml(row.houseNumber)}</strong>
+            <span>${escapeHtml(row.name)}</span>
+            ${row.phone ? `<span class="followup-phone"><a href="tel:${escapeHtml(row.phone)}">${escapeHtml(row.phone)}</a> · <a href="https://wa.me/${escapeHtml(phoneDigits(row.phone))}" target="_blank" rel="noopener">WhatsApp</a></span>` : ""}
+          </div>
+          <div class="followup-why">
+            <strong>${escapeHtml(row.reason)}</strong>
+            <span>${escapeHtml(row.owes.join(" · "))}</span>
+          </div>
+          <button type="button" data-followup-open data-building-id="${escapeHtml(row.buildingId)}" data-house-number="${escapeHtml(row.houseNumber)}">Open</button>
+        </article>`).join("")}
+    </section>`;
+    }).join("");
+}
+document.getElementById("followup-list")?.addEventListener("click", (event) => {
+    const button = event.target instanceof HTMLElement ? event.target.closest("[data-followup-open]") : null;
+    if (!(button instanceof HTMLButtonElement))
+        return;
+    openRoomAccountPage(button.dataset.buildingId, button.dataset.houseNumber);
+});
+document.getElementById("followup-dashboard-alert")?.addEventListener("click", () => {
+    setActiveLandlordView("followup");
+});
 function getOwedNowTotalKsh(buildingId = "") {
     const inScope = (item) => !buildingId || normalizeLookupBuildingId(item?.buildingId) === buildingId;
     const rentKsh = (Array.isArray(state.rentStatus) ? state.rentStatus : [])
@@ -4229,6 +4370,7 @@ function renderDailyDashboard() {
         depositCheckAlert.hidden = toCheck === 0;
         depositCheckAlert.textContent = `Deposit to check: ${toCheck} ${toCheck === 1 ? "house" : "houses"} · Fill in`;
     }
+    renderFollowUp();
     overviewDailyHeadingEl.textContent = `${buildingLabel} Dashboard`;
     overviewDailyCollectedEl.textContent = state.paymentsLoaded
         ? formatCurrency(rentCollectedThisMonth + utilityCollectedThisMonth)

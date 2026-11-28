@@ -96,6 +96,7 @@
         <aside class="lh-sidebar" aria-label="Management workspace">
           <nav class="lh-nav" aria-label="Landlord sections">
             <button type="button" class="lh-nav-btn" data-landlord-view="overview" data-landlord-section-target="overview-collections-panel">Dashboard</button>
+            <button type="button" class="lh-nav-btn" data-landlord-view="followup" data-landlord-section-target="followup-section">Follow up <span id="followup-nav-count" class="followup-nav-count" hidden></span></button>
             <button type="button" class="lh-nav-btn" data-landlord-view="tenants" data-landlord-section-target="residents-section">Tenants &amp; Units</button>
             <button type="button" class="lh-nav-btn" data-landlord-view="rent" data-landlord-section-target="overview-rent-status-section">Rent</button>
             <button type="button" class="lh-nav-btn" data-landlord-view="performance" data-landlord-section-target="building-performance-section">Performance</button>
@@ -176,6 +177,7 @@
               <button type="button" data-dashboard-action="issues">Resident Issues</button>
               <button type="button" data-dashboard-action="add-tenant">Add Tenant</button>
             </div>
+            <button type="button" id="followup-dashboard-alert" class="dashboard-follow-up" hidden></button>
             <button type="button" id="deposit-check-alert" class="dashboard-follow-up" hidden></button>
           </section>
 
@@ -1268,6 +1270,11 @@
               </table>
             </div>
           </div>
+        </section>
+
+        <section class="panel wide-panel landlord-view hidden" data-landlord-view-panel="followup" id="followup-section">
+          <div class="panel-head"><h2>Follow up</h2></div>
+          <div id="followup-list" class="followup-list"></div>
         </section>
 
         <section

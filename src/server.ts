@@ -690,6 +690,7 @@ interface LandlordUtilityRegistryRow {
   rentDueDate?: string;
   rentStage?: RentMonthFigures["stage"];
   rentNotYetDueKsh?: number;
+  rentPromise?: { promisedDate: string; status: string };
   rentMonthDueDate?: string;
   currentMonthRentPaidKsh: number;
   currentMonthRentOutstandingKsh: number;
@@ -5633,6 +5634,13 @@ async function bootstrap() {
         rentDueDate: visibleRentDueDate,
         rentStage: billingVisible && paymentAccess.rentEnabled ? rent?.rentMonth?.stage : undefined,
         rentNotYetDueKsh,
+        // Date the tenant promised to pay by (active / missed), for Follow up.
+        rentPromise: (() => {
+          const promise = getRentPaymentArrangement(buildingId, houseNumber, rentBalanceKsh);
+          return promise && promise.status !== "fulfilled"
+            ? { promisedDate: promise.promisedDate, status: promise.status }
+            : undefined;
+        })(),
         rentMonthDueDate: billingVisible && paymentAccess.rentEnabled ? rent?.rentMonth?.dueDate : undefined,
         currentMonthRentPaidKsh: visibleCurrentMonthRentPaidKsh,
         currentMonthRentOutstandingKsh: visibleCurrentRentDueKsh,

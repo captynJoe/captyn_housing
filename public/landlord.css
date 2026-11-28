@@ -5327,3 +5327,87 @@ body.landlord-caretaker-role [data-dashboard-action="add-tenant"] {
   max-height: 50vh;
   overflow: auto;
 }
+
+/* Follow up: who to chase, warn or remind. */
+.followup-nav-count {
+  display: inline-block;
+  min-width: 1.5em;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #c0392b;
+  color: #fff;
+  font-size: 0.75rem;
+  text-align: center;
+}
+
+.followup-nav-count[hidden] {
+  display: none;
+}
+
+.followup-list {
+  display: grid;
+  gap: 14px;
+}
+
+.followup-group h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 6px;
+  font-size: 1rem;
+}
+
+.followup-group h3 span {
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--captyn-line);
+  font-size: 0.8rem;
+}
+
+.followup-row {
+  display: grid;
+  grid-template-columns: minmax(160px, 1fr) minmax(200px, 2fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 12px;
+  margin-bottom: 6px;
+  border: 1px solid var(--captyn-line);
+  border-left-width: 5px;
+  border-radius: 10px;
+  background: var(--captyn-panel-strong);
+}
+
+.followup-group.is-act .followup-row { border-left-color: #c0392b; }
+.followup-group.is-warn .followup-row { border-left-color: #e08a00; }
+.followup-group.is-remind .followup-row { border-left-color: #d4b100; }
+.followup-group.is-waiting .followup-row { border-left-color: var(--captyn-line); }
+
+.followup-who,
+.followup-why {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.followup-who span,
+.followup-why span {
+  color: var(--captyn-muted);
+  font-size: 0.85rem;
+}
+
+.followup-phone a {
+  color: inherit;
+  text-decoration: underline;
+}
+
+@media (max-width: 680px) {
+  .followup-row {
+    grid-template-columns: 1fr auto;
+  }
+
+  .followup-why {
+    grid-column: 1 / -1;
+    order: 3;
+  }
+}

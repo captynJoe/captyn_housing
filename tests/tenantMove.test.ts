@@ -3,7 +3,7 @@ import test from "node:test";
 import { depositAfterMove, oldHouseRentAfterMove, targetPaidThisMonth, validateMoveOptions } from "../src/services/tenantMove.js";
 
 const base = {
-  targetHouseNumber: "38", rentOwed: "stay", utilitiesOwed: "stay", deposit: "none",
+  targetHouseNumber: "38", rentOwed: "stay", utilitiesOwed: "stay", deposit: "keep_new",
   newRentKsh: 3_500, newDueDay: 1, firstRent: "this_month", oldHouseAfter: "keep_billing"
 } as const;
 
@@ -32,7 +32,8 @@ test("deposit choices", () => {
   assert.equal(depositAfterMove({ choice: "carry", depositKsh: 3_500, depositPaidKsh: 3_500, newDepositKsh: 5_000 }).depositKsh, 5_000);
   assert.deepEqual(depositAfterMove({ choice: "refund_new", depositKsh: 3_500, depositPaidKsh: 3_500, newDepositKsh: 5_000 }).depositPaidKsh, 0);
   assert.deepEqual(depositAfterMove({ choice: "same", depositKsh: 3_500, depositPaidKsh: 1_500 }).depositPaidKsh, 1_500);
-  assert.equal(depositAfterMove({ choice: "none", depositKsh: 3_500, depositPaidKsh: 1_500 }).depositKsh, null);
+  assert.equal(depositAfterMove({ choice: "keep_new", depositKsh: 3_500, depositPaidKsh: 1_500 }).depositKsh, null);
+  assert.equal(depositAfterMove({ choice: "keep_new", depositKsh: 3_500, depositPaidKsh: 1_500, newDepositKsh: 4_000 }).depositKsh, 4_000);
 });
 
 test("new house first month", () => {

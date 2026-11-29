@@ -345,6 +345,7 @@ const RENT_LEDGER_STATE_KEY = "rent_ledger_v1";
 const RENT_PAYMENT_ARRANGEMENTS_STATE_KEY = "rent_payment_arrangements_v1";
 const HOUSE_ABSENCE_NOTICES_STATE_KEY = "house_absence_notices_v1";
 const AGENT_MONTH_CHECKS_STATE_KEY = "agent_month_checks_v1";
+const HOUSE_HELD_DEPOSITS_STATE_KEY = "house_held_deposits_v1";
 const UTILITY_BILLING_STATE_KEY = "utility_billing_v1";
 const UTILITY_BULK_SUBMISSION_AUDIT_STATE_KEY = "utility_bulk_submission_audit_v1";
 const USER_SUPPORT_STATE_KEY = "user_support_v1";
@@ -17935,6 +17936,37 @@ async function bootstrap() {
   // Agent checks: per month, what tenants paid the agent and what the agent's
   // report shows (see services/performanceReport.ts). Read from the database
   // each time; it is small and changes rarely.
+  // Deposits left with a house for its next tenant (see the move above).
+  type HeldDeposit = { depositKsh: number | null; depositPaidKsh: number; fromTenantName: string; heldAt: string };
+  const readHeldDeposits = async (): Promise<Record<string, HeldDeposit>> => {
+    if (!repositoryContext.prisma) return {};
+    const row = await repositoryContext.prisma.appState.findUnique({ where: { key: HOUSE_HELD_DEPOSITS_STATE_KEY } });
+    return (row?.value as Record<string, HeldDeposit> | null) ?? {};
+  };
+  const writeHeldDeposits = async (value: Record<string, HeldDeposit>) => {
+    await repositoryContext.prisma!.appState.upsert({
+      where: { key: HOUSE_HELD_DEPOSITS_STATE_KEY },
+      update: { value: value as object },
+      create: { key: HOUSE_HELD_DEPOSITS_STATE_KEY, value: value as object }
+    });
+  };
+  const heldDepositKey = (buildingId: string, houseNumber: string) => `${normalizeBuildingId(buildingId)}:${normalizeHouseNumber(houseNumber)}`;
+  const saveHeldDeposit = async (buildingId: string, houseNumber: string, deposit: HeldDeposit) => {
+    const all = await readHeldDeposits();
+    all[heldDepositKey(buildingId, houseNumber)] = deposit;
+    await writeHeldDeposits(all);
+  };
+  const takeHeldDeposit = async (buildingId: string, houseNumber: string): Promise<HeldDeposit | null> => {
+    const all = await readHeldDeposits();
+    const key = heldDepositKey(buildingId, houseNumber);
+    const deposit = all[key] ?? null;
+    if (deposit) {
+      delete all[key];
+      await writeHeldDeposits(all);
+    }
+    return deposit;
+  };
+
   const readAgentMonthChecks = async (): Promise<AgentMonthCheck[]> => {
     if (!repositoryContext.prisma) return [];
     const row = await repositoryContext.prisma.appState.findUnique({ where: { key: AGENT_MONTH_CHECKS_STATE_KEY } });
@@ -19487,12 +19519,34 @@ async function bootstrap() {
             });
           }
 
+          // A deposit left with this house when its previous tenant moved
+          // goes to the new tenant.
+          let heldDepositApplied: { depositKsh: number | null; depositPaidKsh: number } | null = null;
+          const heldDeposit = (await readHeldDeposits())[heldDepositKey(building.id, data.houseNumber)] ?? null;
+          if (heldDeposit && repositoryContext.prisma && data.tenancyId) {
+            const deposit = { depositKsh: heldDeposit.depositKsh, depositPaidKsh: heldDeposit.depositPaidKsh };
+            // A tenant added without lease details has no agreement yet.
+            await repositoryContext.prisma.tenantAgreement.upsert({
+              where: { tenancyId: data.tenancyId },
+              update: deposit,
+              create: {
+                tenancyId: data.tenancyId,
+                buildingId: building.id,
+                houseNumber: data.houseNumber,
+                residentUserId: data.tenant.userId,
+                ...deposit
+              }
+            });
+            await takeHeldDeposit(building.id, data.houseNumber);
+            heldDepositApplied = heldDeposit;
+          }
+
           await recordRoomAccountAuditEvent({
             buildingId: building.id,
             houseNumber: data.houseNumber,
             tenancyId: data.tenancyId,
             action: "resident.direct_onboarded",
-            summary: `${data.tenant.fullName} added as resident. Billing starts ${billingStartDate}.${houseBalanceDecision === "keep" ? " The house's earlier balance was kept for them." : houseBalanceDecision === "write_off" ? " The house's earlier balance was written off." : ""} Portal access can be claimed later by verifying their phone.`,
+            summary: `${data.tenant.fullName} added as resident. Billing starts ${billingStartDate}.${houseBalanceDecision === "keep" ? " The house's earlier balance was kept for them." : houseBalanceDecision === "write_off" ? " The house's earlier balance was written off." : ""}${heldDepositApplied ? ` Deposit held for this house applied: KSh ${heldDepositApplied.depositPaidKsh.toLocaleString("en-US")} paid of KSh ${Number(heldDepositApplied.depositKsh ?? 0).toLocaleString("en-US")}.` : ""} Portal access can be claimed later by verifying their phone.`,
             actor,
             metadata: {
               residentUserId: data.tenant.userId,
@@ -23275,7 +23329,7 @@ async function bootstrap() {
         targetHouseNumber: normalizeHouseNumber(String(body.targetHouseNumber ?? "")),
         rentOwed: oneOf(body.rentOwed, ["move", "stay", "write_off"] as const, "move"),
         utilitiesOwed: oneOf(body.utilitiesOwed, ["move", "stay", "write_off"] as const, "move"),
-        deposit: oneOf(body.deposit, ["carry", "same", "refund_new", "keep_new", "none"] as const, "carry"),
+        deposit: oneOf(body.deposit, ["carry", "same", "refund_new", "keep_new"] as const, "carry"),
         newDepositKsh: body.newDepositKsh == null || body.newDepositKsh === "" ? null : Math.round(Number(body.newDepositKsh)),
         newRentKsh: Math.round(Number(body.newRentKsh)),
         newDueDay: Math.round(Number(body.newDueDay)),
@@ -23445,6 +23499,17 @@ async function bootstrap() {
         note: `${tenantName} moved in from house ${fromHouse}.`
       });
       await persistRentLedgerStateNow();
+
+      // A deposit left with a house that keeps being billed is held for its
+      // next tenant and applied when they are added.
+      if (options.deposit === "keep_new" && options.oldHouseAfter === "keep_billing" && agreement && (Number(agreement.depositKsh) > 0 || Number(agreement.depositPaidKsh) > 0)) {
+        await saveHeldDeposit(building.id, fromHouse, {
+          depositKsh: agreement.depositKsh ?? null,
+          depositPaidKsh: Number(agreement.depositPaidKsh ?? 0),
+          fromTenantName: tenantName,
+          heldAt: now.toISOString()
+        });
+      }
 
       // 6. The old house afterwards.
       if (options.oldHouseAfter === "vacant") {

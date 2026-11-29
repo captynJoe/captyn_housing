@@ -6,14 +6,15 @@
 //   house (its next tenant takes it), or is written off.
 // - Utilities and house charges owed at the old house: the same three.
 // - Deposit: carried over (topped up to the new deposit), kept as it was,
-//   refunded and a new one owed, kept by the old house and a new one owed,
-//   or not set yet ("to check").
+//   refunded, or left with the old house (held for its next tenant when the
+//   house keeps being billed). After a refund or leaving it, the new house's
+//   deposit is the amount entered, or "to check" when left blank.
 // - The old house afterwards: vacant (billing paused from next month) or
 //   still billed (someone lives there who isn't registered yet).
 // - The new house's rent starts this month or next month.
 
 export type MoneyChoice = "move" | "stay" | "write_off";
-export type DepositChoice = "carry" | "same" | "refund_new" | "keep_new" | "none";
+export type DepositChoice = "carry" | "same" | "refund_new" | "keep_new";
 
 export interface MoveOptions {
   targetHouseNumber: string;
@@ -42,7 +43,7 @@ export function validateMoveOptions(options: MoveOptions, fromHouseNumber: strin
   if (!Number.isInteger(options.newDueDay) || options.newDueDay < 1 || options.newDueDay > 28) {
     return "Pay day must be from 1 to 28.";
   }
-  if (["carry", "refund_new", "keep_new"].includes(options.deposit) && !(money(options.newDepositKsh) > 0)) {
+  if (options.deposit === "carry" && !(money(options.newDepositKsh) > 0)) {
     return "Enter the deposit for the new house.";
   }
   if (options.oldHouseAfter === "vacant" && options.rentOwed === "stay") {
@@ -92,11 +93,12 @@ export function depositAfterMove(input: {
         summary: `Deposit ${fmt(paid)} carried over; new deposit ${fmt(newDeposit)}, ${fmt(Math.max(0, newDeposit - paid))} still due${paid > newDeposit ? ` (${fmt(paid - newDeposit)} more than needed)` : ""}.`
       };
     case "refund_new":
-      return { depositKsh: newDeposit, depositPaidKsh: 0, summary: `Deposit ${fmt(paid)} refunded; new deposit ${fmt(newDeposit)} owed.` };
-    case "keep_new":
-      return { depositKsh: newDeposit, depositPaidKsh: 0, summary: `Deposit ${fmt(paid)} kept by the old house; new deposit ${fmt(newDeposit)} owed.` };
-    case "none":
-      return { depositKsh: null, depositPaidKsh: 0, summary: `Deposit not set for the new house yet${paid > 0 ? ` (${fmt(paid)} paid at the old house)` : ""}.` };
+    case "keep_new": {
+      const first = input.choice === "refund_new" ? `Deposit ${fmt(paid)} refunded` : `Deposit (${fmt(paid)} paid) left with the old house`;
+      return newDeposit > 0
+        ? { depositKsh: newDeposit, depositPaidKsh: 0, summary: `${first}; new deposit ${fmt(newDeposit)} owed.` }
+        : { depositKsh: null, depositPaidKsh: 0, summary: `${first}; new house's deposit to check.` };
+    }
     default:
       return {
         depositKsh: input.depositKsh,

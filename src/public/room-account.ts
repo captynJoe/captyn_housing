@@ -1292,11 +1292,10 @@ async function openMoveDialog() {
         ${radios("deposit", [
           ["carry", "Carry it over; top up to the new deposit"],
           ["same", "Keep the same deposit"],
-          ["refund_new", "Refund it; a new deposit is owed"],
-          ["keep_new", "House keeps it; a new deposit is owed"],
-          ["none", "Not set yet (to check)"]
-        ], Number(options.depositPaidKsh) > 0 ? "carry" : "none")}
-        <label>New deposit (KSh)<input name="newDepositKsh" type="number" inputmode="numeric" min="0" step="1" /></label>
+          ["refund_new", "Refund it"],
+          ["keep_new", `Leave it with house ${options.houseNumber} (for its next tenant if it keeps billing)`]
+        ], Number(options.depositPaidKsh) > 0 ? "carry" : "keep_new")}
+        <label>Deposit at the new house (KSh)<input name="newDepositKsh" type="number" inputmode="numeric" min="0" step="1" placeholder="Blank = to check" /></label>
       </fieldset>
       <fieldset>
         <legend>At the new house</legend>
@@ -1338,14 +1337,13 @@ async function openMoveDialog() {
     } else {
       stay.disabled = false;
     }
-    const needsDeposit = ["carry", "refund_new", "keep_new"].includes(radioValue("deposit"));
-    field("newDepositKsh").required = needsDeposit;
-    field("newDepositKsh").disabled = !needsDeposit;
+    field("newDepositKsh").required = radioValue("deposit") === "carry";
+    field("newDepositKsh").disabled = radioValue("deposit") === "same";
     const rent = Number(field("newRentKsh").value) || 0;
     const newDeposit = Number(field("newDepositKsh").value) || 0;
     const depositNote = radioValue("deposit") === "carry"
       ? `deposit due ${money(Math.max(0, newDeposit - Number(options.depositPaidKsh || 0)))}`
-      : ["refund_new", "keep_new"].includes(radioValue("deposit")) ? `new deposit ${money(newDeposit)} owed` : "";
+      : ["refund_new", "keep_new"].includes(radioValue("deposit")) ? (newDeposit > 0 ? `new deposit ${money(newDeposit)} owed` : "new deposit to check") : "";
     form.querySelector("[data-move-summary]").textContent = target
       ? `House ${target.houseNumber}: rent ${money(rent)}, ${radioValue("firstRent") === "this_month" ? "starting this month" : "starting next month"}${radioValue("rentOwed") === "move" && options.rentOwedNowKsh > 0 ? `, plus ${money(options.rentOwedNowKsh)} moved from house ${options.houseNumber}` : ""}${depositNote ? `; ${depositNote}` : ""}.`
       : "";
@@ -1356,7 +1354,7 @@ async function openMoveDialog() {
     if (target) {
       field("newRentKsh").value = target.monthlyRentKsh || options.monthlyRentKsh || "";
       field("newDueDay").value = target.paymentDueDay || options.paymentDueDay || 1;
-      if (!field("newDepositKsh").value) field("newDepositKsh").value = target.monthlyRentKsh || "";
+      if (!field("newDepositKsh").value && radioValue("deposit") === "carry") field("newDepositKsh").value = target.monthlyRentKsh || "";
     }
     refresh();
   });

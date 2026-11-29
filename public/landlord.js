@@ -1,4 +1,5 @@
 import { initResponsiveTables } from "./mobile-table.js?v=3e39d752dc";
+import { askHouseBalanceDecision } from "./choice-dialog.js?v=51d74556a7";
 import { notifyError, notifyStatus } from "./notifications.js?v=62acc56b74";
 import { applyHouseSheetImport, buildXlsx, describeHouseSheetPlan, houseSheetRowsFromRegistry, houseSheetTable, parseHouseSheet, prepareHouseSheetImport, readSpreadsheet } from "./house-sheet.js?v=3b029b9a8a";
 import { createMeterReadingsView } from "./meter-readings.js?v=4568140d42";
@@ -10706,7 +10707,7 @@ directTenantFormEl?.addEventListener("submit", (event) => {
     setDirectTenantStatus("Activating tenancy. Billing starts " + billingStartDate + "...");
     void (async () => {
         try {
-            const payload = await requestJson("/api/landlord/residents/direct", {
+            const addTenant = (existingHouseBalance) => requestJson("/api/landlord/residents/direct", {
                 method: "POST",
                 headers: {
                     "content-type": "application/json"
@@ -10725,9 +10726,24 @@ directTenantFormEl?.addEventListener("submit", (event) => {
                     paymentDueDay,
                     specialTerms: note,
                     billingStartDate,
-                    note
+                    note,
+                    existingHouseBalance
                 })
             });
+            let payload;
+            try {
+                payload = await addTenant(undefined);
+            }
+            catch (error) {
+                if (error?.status !== 409 || error?.payload?.code !== "HOUSE_HAS_BALANCE")
+                    throw error;
+                const decision = await askHouseBalanceDecision(error, houseNumber);
+                if (!decision) {
+                    setDirectTenantStatus("Not added. The house's balance was left as it is.");
+                    return;
+                }
+                payload = await addTenant(decision);
+            }
             const data = payload.data ?? {};
             const smsStatus = data.sms?.status;
             const smsText = smsStatus === "sent"

@@ -1,5 +1,6 @@
 import { applyDocumentBranding, getLandlordPortalTitle, getLandlordShellBrand } from "./portal-branding.js?v=9b283694b2";
 import { notifyError, notifyStatus } from "./notifications.js?v=62acc56b74";
+import { askHouseBalanceDecision } from "./choice-dialog.js?v=51d74556a7";
 import { createUploadedImageGallery, renderSelectedImagePreviews, uploadImageFiles, validateImageFiles } from "./media-upload.js?v=549f6d7675";
 const roomAccountTagEl = document.getElementById("room-account-tag");
 const roomAccountTitleEl = document.getElementById("room-account-title");
@@ -96,6 +97,7 @@ function requestJson(url, options = {}) {
             const issueMessage = payload.issues?.[0]?.message;
             const error = new Error(issueMessage ?? payload.error ?? `Request failed (${response.status})`);
             error.status = response.status;
+            error.payload = payload;
             throw error;
         }
         return payload;
@@ -1011,6 +1013,10 @@ function renderBillingHolds(payload) {
         .join("");
 }
 function renderProfile(payload) {
+    const moveButton = document.getElementById("room-move-btn");
+    if (moveButton) {
+        moveButton.hidden = !(payload?.room?.hasActiveResident && String(state.role ?? "").trim() !== "caretaker");
+    }
     if (!(roomProfileGridEl instanceof HTMLElement)) {
         return;
     }
@@ -1032,6 +1038,171 @@ function renderProfile(payload) {
       `)
         .join("");
 }
+async function openMoveDialog() {
+    let options;
+    try {
+        const response = await requestJson(`/api/landlord/buildings/${encodeURIComponent(state.buildingId)}/houses/${encodeURIComponent(state.houseNumber)}/move-options`);
+        options = response.data;
+    }
+    catch (error) {
+        notifyError(error instanceof Error ? error.message : "Could not load the move options.");
+        return;
+    }
+    const money = (value) => formatCurrency(Math.round(Number(value) || 0));
+    const houses = Array.isArray(options.houses) ? options.houses : [];
+    const radios = (name, choices, checked) => choices
+        .map(([value, label]) => `<label class="move-choice"><input type="radio" name="${name}" value="${value}"${value === checked ? " checked" : ""} /> ${escapeHtml(label)}</label>`)
+        .join("");
+    const dialog = document.createElement("dialog");
+    dialog.className = "choice-dialog move-dialog";
+    dialog.innerHTML = `
+    <form method="dialog" class="move-form">
+      <h3>Move ${escapeHtml(options.tenantName)} from house ${escapeHtml(options.houseNumber)}</h3>
+      <label>Move to house
+        <select name="targetHouseNumber" required>
+          <option value="">Choose…</option>
+          ${houses.map((house) => `<option value="${escapeHtml(house.houseNumber)}">${escapeHtml(house.houseNumber)}${house.occupiedBy ? ` — ${escapeHtml(house.occupiedBy)} registered` : " — vacant"}${house.openBalanceKsh > 0 ? ` · owes ${escapeHtml(money(house.openBalanceKsh))}` : ""}${house.notBilled ? ` · ${escapeHtml(house.notBilled)}` : ""}</option>`).join("")}
+        </select>
+      </label>
+      <div data-move-target-occupied hidden>
+        <label class="move-choice"><input type="checkbox" name="endTargetTenancy" /> <span data-move-occupied-text></span></label>
+      </div>
+      <fieldset data-move-target-balance hidden>
+        <legend data-move-target-balance-text></legend>
+        ${radios("targetBalance", [["keep", "Keep it — the tenant moving in takes it over"], ["write_off", "Write it off"]], "keep")}
+      </fieldset>
+      <label>Tenant's name<input name="tenantName" type="text" maxlength="120" value="${escapeHtml(options.tenantName)}" /></label>
+
+      <fieldset>
+        <legend>Rent owed here now: ${escapeHtml(money(options.rentOwedNowKsh))}</legend>
+        ${radios("rentOwed", [["move", "Moves with them"], ["stay", `Stays with house ${options.houseNumber}`], ["write_off", "Write it off"]], options.rentOwedNowKsh > 0 ? "move" : "stay")}
+      </fieldset>
+      <fieldset>
+        <legend>Water and charges owed here: ${escapeHtml(money(Number(options.utilitiesOwedKsh) + Number(options.chargesOwedKsh)))}</legend>
+        ${radios("utilitiesOwed", [["move", "Move with them"], ["stay", `Stay with house ${options.houseNumber}`], ["write_off", "Write them off"]], Number(options.utilitiesOwedKsh) + Number(options.chargesOwedKsh) > 0 ? "move" : "stay")}
+      </fieldset>
+      <fieldset>
+        <legend>Deposit: ${escapeHtml(money(options.depositPaidKsh))} paid${options.depositKsh ? ` of ${escapeHtml(money(options.depositKsh))}` : ""}</legend>
+        ${radios("deposit", [
+        ["carry", "Carry it over; top up to the new deposit"],
+        ["same", "Keep the same deposit"],
+        ["refund_new", "Refund it"],
+        ["keep_new", `Leave it with house ${options.houseNumber} (for its next tenant if it keeps billing)`]
+    ], Number(options.depositPaidKsh) > 0 ? "carry" : "keep_new")}
+        <label>Deposit at the new house (KSh)<input name="newDepositKsh" type="number" inputmode="numeric" min="0" step="1" placeholder="Blank = to check" /></label>
+      </fieldset>
+      <fieldset>
+        <legend>At the new house</legend>
+        <label>Rent (KSh)<input name="newRentKsh" type="number" inputmode="numeric" min="1" step="1" required /></label>
+        <label>Pays on day<input name="newDueDay" type="number" inputmode="numeric" min="1" max="28" step="1" required /></label>
+        ${radios("firstRent", [["this_month", "Rent starts this month"], ["next_month", "Rent starts next month"]], "this_month")}
+      </fieldset>
+      <fieldset>
+        <legend>House ${escapeHtml(options.houseNumber)} afterwards</legend>
+        ${radios("oldHouseAfter", [["vacant", "Vacant — stop billing from next month"], ["keep_billing", "Keep billing — someone still lives there"]], "vacant")}
+      </fieldset>
+      <p class="move-summary" data-move-summary></p>
+      <div class="choice-dialog-actions">
+        <button type="submit" value="move">Move tenant</button>
+        <button type="submit" value="" class="ghost-btn" formnovalidate>Cancel</button>
+      </div>
+    </form>`;
+    document.body.append(dialog);
+    const form = dialog.querySelector("form");
+    const field = (name) => form.elements.namedItem(name);
+    const radioValue = (name) => form.querySelector(`input[name="${name}"]:checked`)?.value;
+    const refresh = () => {
+        const target = houses.find((house) => house.houseNumber === field("targetHouseNumber").value);
+        const occupied = form.querySelector("[data-move-target-occupied]");
+        occupied.hidden = !target?.occupiedBy;
+        form.querySelector("[data-move-occupied-text]").textContent = target?.occupiedBy
+            ? `${target.occupiedBy} no longer lives in house ${target.houseNumber} — end their record (nothing is written off)`
+            : "";
+        const balance = form.querySelector("[data-move-target-balance]");
+        balance.hidden = !(target?.openBalanceKsh > 0);
+        form.querySelector("[data-move-target-balance-text]").textContent = target?.openBalanceKsh > 0
+            ? `House ${target.houseNumber} still owes ${money(target.openBalanceKsh)}`
+            : "";
+        const stay = form.querySelector('input[name="rentOwed"][value="stay"]');
+        if (radioValue("oldHouseAfter") === "vacant") {
+            stay.disabled = true;
+            if (stay.checked)
+                form.querySelector('input[name="rentOwed"][value="move"]').checked = true;
+        }
+        else {
+            stay.disabled = false;
+        }
+        field("newDepositKsh").required = radioValue("deposit") === "carry";
+        field("newDepositKsh").disabled = radioValue("deposit") === "same";
+        const rent = Number(field("newRentKsh").value) || 0;
+        const newDeposit = Number(field("newDepositKsh").value) || 0;
+        const depositNote = radioValue("deposit") === "carry"
+            ? `deposit due ${money(Math.max(0, newDeposit - Number(options.depositPaidKsh || 0)))}`
+            : ["refund_new", "keep_new"].includes(radioValue("deposit")) ? (newDeposit > 0 ? `new deposit ${money(newDeposit)} owed` : "new deposit to check") : "";
+        form.querySelector("[data-move-summary]").textContent = target
+            ? `House ${target.houseNumber}: rent ${money(rent)}, ${radioValue("firstRent") === "this_month" ? "starting this month" : "starting next month"}${radioValue("rentOwed") === "move" && options.rentOwedNowKsh > 0 ? `, plus ${money(options.rentOwedNowKsh)} moved from house ${options.houseNumber}` : ""}${depositNote ? `; ${depositNote}` : ""}.`
+            : "";
+    };
+    field("targetHouseNumber").addEventListener("change", () => {
+        const target = houses.find((house) => house.houseNumber === field("targetHouseNumber").value);
+        if (target) {
+            field("newRentKsh").value = target.monthlyRentKsh || options.monthlyRentKsh || "";
+            field("newDueDay").value = target.paymentDueDay || options.paymentDueDay || 1;
+            if (!field("newDepositKsh").value && radioValue("deposit") === "carry")
+                field("newDepositKsh").value = target.monthlyRentKsh || "";
+        }
+        refresh();
+    });
+    form.addEventListener("change", refresh);
+    form.addEventListener("input", refresh);
+    refresh();
+    form.addEventListener("submit", async (event) => {
+        if (event.submitter?.value !== "move")
+            return;
+        event.preventDefault();
+        const target = houses.find((house) => house.houseNumber === field("targetHouseNumber").value);
+        if (target?.occupiedBy && !field("endTargetTenancy").checked) {
+            notifyError(`Confirm that ${target.occupiedBy} no longer lives in house ${target.houseNumber}.`);
+            return;
+        }
+        if (!form.reportValidity())
+            return;
+        const button = event.submitter;
+        button.disabled = true;
+        try {
+            const result = await requestJson(`/api/landlord/buildings/${encodeURIComponent(state.buildingId)}/houses/${encodeURIComponent(state.houseNumber)}/move`, {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({
+                    targetHouseNumber: field("targetHouseNumber").value,
+                    tenantName: field("tenantName").value.trim(),
+                    endTargetTenancy: Boolean(field("endTargetTenancy").checked),
+                    targetBalance: target?.openBalanceKsh > 0 ? radioValue("targetBalance") : undefined,
+                    rentOwed: radioValue("rentOwed"),
+                    utilitiesOwed: radioValue("utilitiesOwed"),
+                    deposit: radioValue("deposit"),
+                    newDepositKsh: field("newDepositKsh").disabled ? null : Number(field("newDepositKsh").value) || null,
+                    newRentKsh: Number(field("newRentKsh").value),
+                    newDueDay: Number(field("newDueDay").value),
+                    firstRent: radioValue("firstRent"),
+                    oldHouseAfter: radioValue("oldHouseAfter")
+                })
+            });
+            notifyStatus(result.message ?? "Tenant moved.");
+            dialog.close();
+            window.location.href = `/landlord/rooms/${encodeURIComponent(state.buildingId)}/${encodeURIComponent(result.data?.to ?? state.houseNumber)}`;
+        }
+        catch (error) {
+            notifyError(error instanceof Error ? error.message : "Could not move the tenant.");
+            button.disabled = false;
+        }
+    });
+    dialog.addEventListener("close", () => dialog.remove());
+    dialog.showModal();
+}
+document.getElementById("room-move-btn")?.addEventListener("click", () => {
+    void openMoveDialog();
+});
 function getAgreementState(payload = state.data) {
     return payload?.agreementState && typeof payload.agreementState === "object"
         ? payload.agreementState
@@ -1676,15 +1847,30 @@ async function saveRoomAgreement(event) {
             };
             const missingFields = describeMissingFinalizeFields(payload);
             if (missingFields.length === 0) {
-                const finalized = await requestJson("/api/landlord/residents/direct", {
+                const addTenant = (existingHouseBalance) => requestJson("/api/landlord/residents/direct", {
                     method: "POST",
                     headers: { "content-type": "application/json" },
                     body: JSON.stringify({
                         ...payload,
                         ...draftFields,
-                        billingStartDate: payload.leaseStartDate
+                        billingStartDate: payload.leaseStartDate,
+                        existingHouseBalance
                     })
                 });
+                let finalized;
+                try {
+                    finalized = await addTenant(undefined);
+                }
+                catch (error) {
+                    if (error?.status !== 409 || error?.payload?.code !== "HOUSE_HAS_BALANCE")
+                        throw error;
+                    const decision = await askHouseBalanceDecision(error, state.houseNumber);
+                    if (!decision) {
+                        setManagementStatus("Not added. The house's balance was left as it is.");
+                        return;
+                    }
+                    finalized = await addTenant(decision);
+                }
                 await loadRoomAccount();
                 const smsText = finalized.data?.sms?.status === "sent"
                     ? " An onboarding message was sent."

@@ -5411,3 +5411,64 @@ body.landlord-caretaker-role [data-dashboard-action="add-tenant"] {
     order: 3;
   }
 }
+
+/* Choice pop-up and the Move to another house form. */
+.choice-dialog {
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  padding: 18px 20px;
+  border: 1px solid var(--captyn-line);
+  border-radius: 14px;
+  background: var(--captyn-panel-strong);
+  color: inherit;
+}
+
+.choice-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.choice-dialog h3 {
+  margin: 0 0 8px;
+}
+
+.choice-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.move-form {
+  display: grid;
+  gap: 12px;
+}
+
+.move-form fieldset {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--captyn-line);
+  border-radius: 10px;
+}
+
+.move-form legend {
+  padding: 0 4px;
+  font-weight: 700;
+}
+
+.move-form label {
+  display: grid;
+  gap: 4px;
+}
+
+.move-form .move-choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.move-summary {
+  margin: 0;
+  font-weight: 600;
+}

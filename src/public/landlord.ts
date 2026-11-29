@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { initResponsiveTables } from "./mobile-table.js";
+import { askHouseBalanceDecision } from "./choice-dialog.js";
 import { notifyError, notifyStatus } from "./notifications.js";
 import {
   applyHouseSheetImport,
@@ -12861,7 +12862,7 @@ directTenantFormEl?.addEventListener("submit", (event) => {
 
   void (async () => {
     try {
-      const payload = await requestJson("/api/landlord/residents/direct", {
+      const addTenant = (existingHouseBalance) => requestJson("/api/landlord/residents/direct", {
         method: "POST",
         headers: {
           "content-type": "application/json"
@@ -12880,9 +12881,23 @@ directTenantFormEl?.addEventListener("submit", (event) => {
           paymentDueDay,
           specialTerms: note,
           billingStartDate,
-          note
+          note,
+          existingHouseBalance
         })
       });
+      let payload;
+      try {
+        payload = await addTenant(undefined);
+      } catch (error) {
+        // The house still owes money: ask whether the new tenant takes it over.
+        if (error?.status !== 409 || error?.payload?.code !== "HOUSE_HAS_BALANCE") throw error;
+        const decision = await askHouseBalanceDecision(error, houseNumber);
+        if (!decision) {
+          setDirectTenantStatus("Not added. The house's balance was left as it is.");
+          return;
+        }
+        payload = await addTenant(decision);
+      }
 
       const data = payload.data ?? {};
       const smsStatus = data.sms?.status;

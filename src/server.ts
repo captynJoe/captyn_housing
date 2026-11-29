@@ -1,6 +1,13 @@
 import "dotenv/config";
 import { houseStanding, phoneVariants, type HouseStanding } from "./services/houseStanding.js";
-import { balanceForRentMonth, rentMonthFigures, type RentMonthFigures } from "./services/rentMonth.js";
+import { balanceForRentMonth, rentMonthFigures, shiftMonth, type RentMonthFigures } from "./services/rentMonth.js";
+import {
+  depositAfterMove,
+  oldHouseRentAfterMove,
+  targetPaidThisMonth,
+  validateMoveOptions,
+  type MoveOptions
+} from "./services/tenantMove.js";
 import { agentCheckShortfalls, buildReportHouses, type AgentMonthCheck } from "./services/performanceReport.js";
 import { withDueDay } from "./services/rentSchedule.js";
 import {
@@ -19385,15 +19392,37 @@ async function bootstrap() {
           });
         }
 
+        // A house that still owes money: the new tenant takes it over, or it
+        // is written off. Ask first; never decide silently.
+        let houseBalanceDecision: "keep" | "write_off" | null = null;
         if (!activeTenancy) {
           const emptyRoomSummary = await buildEmptyRoomLossSettlementSummary(
             building.id,
             normalizedHouseNumber
           );
           if (emptyRoomSummary.totalOutstandingKsh > 0) {
-            return res.status(409).json({
-              error: `House ${normalizedHouseNumber} still has KSh ${emptyRoomSummary.totalOutstandingKsh.toLocaleString("en-US")} in open balances. Clear the house balance before adding a new tenant.`
-            });
+            const choice = req.body?.existingHouseBalance;
+            if (choice !== "keep" && choice !== "write_off") {
+              return res.status(409).json({
+                code: "HOUSE_HAS_BALANCE",
+                error: `House ${normalizedHouseNumber} still owes KSh ${emptyRoomSummary.totalOutstandingKsh.toLocaleString("en-US")}. Keep it for the new tenant, or write it off?`,
+                balance: {
+                  totalKsh: emptyRoomSummary.totalOutstandingKsh,
+                  rentKsh: emptyRoomSummary.rentOutstandingKsh,
+                  utilitiesKsh: emptyRoomSummary.utilityOutstandingKsh,
+                  chargesKsh: emptyRoomSummary.roomChargesOutstandingKsh
+                }
+              });
+            }
+            houseBalanceDecision = choice;
+            if (choice === "write_off") {
+              await settleRoomBalancesForResidentRemoval(
+                building.id,
+                normalizedHouseNumber,
+                "write_off",
+                "Written off when the new tenant was added."
+              );
+            }
           }
         }
 
@@ -19463,7 +19492,7 @@ async function bootstrap() {
             houseNumber: data.houseNumber,
             tenancyId: data.tenancyId,
             action: "resident.direct_onboarded",
-            summary: `${data.tenant.fullName} added as resident. Billing starts ${billingStartDate}. Portal access can be claimed later by verifying their phone.`,
+            summary: `${data.tenant.fullName} added as resident. Billing starts ${billingStartDate}.${houseBalanceDecision === "keep" ? " The house's earlier balance was kept for them." : houseBalanceDecision === "write_off" ? " The house's earlier balance was written off." : ""} Portal access can be claimed later by verifying their phone.`,
             actor,
             metadata: {
               residentUserId: data.tenant.userId,
@@ -23145,6 +23174,343 @@ async function bootstrap() {
       return next(error);
     }
   };
+
+  // ---- Move a tenant to another house (services/tenantMove.ts) ----
+  const rentFiguresForHouse = (buildingId: string, houseNumber: string) => {
+    const month = billingMonthFromDate(new Date());
+    const rent = rentLedgerService.getRentDue(buildingId, houseNumber);
+    if (!rent) return { rent: null, month, figures: null, owedNowKsh: 0 };
+    const figures = rentMonthFigures({
+      month,
+      monthlyRentKsh: rent.monthlyRentKsh,
+      balanceKsh: rent.balanceKsh,
+      cycleMonth: rent.currentBillingMonth,
+      isBilled: (billingMonth) => !isRoomBillingHeld({ buildingId, houseNumber, kind: "rent", billingMonth }),
+      latePenaltyCharges: rent.latePenaltyCharges
+    });
+    return { rent, month, figures, owedNowKsh: figures.dueKsh + figures.penaltyDueKsh + figures.earlierDueKsh };
+  };
+
+  const resolveMoveContext = async (req: express.Request, res: express.Response) => {
+    const context = await resolveLandlordAccessContext(req, res);
+    if (!context) return null;
+    if (context.role === "caretaker") {
+      res.status(403).json({ error: "Only the owner can move a tenant." });
+      return null;
+    }
+    if (!repositoryContext.prisma) {
+      res.status(503).json({ error: "Moving a tenant needs the database." });
+      return null;
+    }
+    const building = await store.getBuilding(normalizeBuildingId(String(req.params.buildingId ?? "")));
+    if (!building) {
+      res.status(404).json({ error: "Building not found." });
+      return null;
+    }
+    if (!(await canManageBuildingFromLandlordContext(context, building.id))) {
+      res.status(403).json({ error: "Building access denied" });
+      return null;
+    }
+    const fromHouse = normalizeHouseNumber(String(req.params.houseNumber ?? ""));
+    const tenancy = await repositoryContext.prisma.tenancy.findFirst({
+      where: { buildingId: building.id, active: true, unit: { houseNumber: fromHouse } },
+      include: { unit: true, user: true, agreement: true }
+    });
+    if (!tenancy) {
+      res.status(404).json({ error: `Nobody is registered in house ${fromHouse}.` });
+      return null;
+    }
+    return { context, building, fromHouse, tenancy, actor: actorFromLandlordContext(context) };
+  };
+
+  app.get("/api/landlord/buildings/:buildingId/houses/:houseNumber/move-options", async (req, res, next) => {
+    try {
+      const resolved = await resolveMoveContext(req, res);
+      if (!resolved) return;
+      const { building, fromHouse, tenancy } = resolved;
+      await refreshRoomBillingHoldCache();
+      const from = await buildEmptyRoomLossSettlementSummary(building.id, fromHouse);
+      const rent = rentFiguresForHouse(building.id, fromHouse);
+      const rows = await buildLandlordUtilityRegistryRows(building.id, building.houseNumbers ?? []);
+      return res.json({
+        data: {
+          houseNumber: fromHouse,
+          tenantName: tenancy.user.fullName,
+          tenantPhone: tenancy.user.phone,
+          rentOwedNowKsh: rent.owedNowKsh,
+          rentNotYetDueKsh: Math.max(0, Number(rent.rent?.balanceKsh ?? 0) - rent.owedNowKsh),
+          utilitiesOwedKsh: from.utilityOutstandingKsh,
+          chargesOwedKsh: from.roomChargesOutstandingKsh,
+          depositKsh: tenancy.agreement?.depositKsh ?? null,
+          depositPaidKsh: tenancy.agreement?.depositPaidKsh ?? 0,
+          monthlyRentKsh: tenancy.agreement?.monthlyRentKsh ?? null,
+          paymentDueDay: tenancy.agreement?.paymentDueDay ?? null,
+          houses: rows
+            .filter((row) => normalizeHouseNumber(row.houseNumber) !== fromHouse)
+            .map((row) => ({
+              houseNumber: row.houseNumber,
+              occupiedBy: row.hasActiveResident ? row.residentName || "a tenant" : null,
+              monthlyRentKsh: row.configuredMonthlyRentKsh ?? null,
+              paymentDueDay: row.configuredPaymentDueDay ?? null,
+              openBalanceKsh: Math.max(0, Number(row.roomBalanceKsh ?? 0) - Number(row.rentNotYetDueKsh ?? 0)),
+              notBilled: row.billing?.rent.billed === false ? row.billing.rent.reason || "Not billed" : null
+            }))
+        }
+      });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.post("/api/landlord/buildings/:buildingId/houses/:houseNumber/move", async (req, res, next) => {
+    try {
+      const resolved = await resolveMoveContext(req, res);
+      if (!resolved) return;
+      const { building, fromHouse, tenancy, actor } = resolved;
+      const prisma = repositoryContext.prisma!;
+      const body = req.body ?? {};
+      const oneOf = <T extends string>(value: unknown, allowed: readonly T[], fallback: T) =>
+        (allowed as readonly unknown[]).includes(value) ? (value as T) : fallback;
+      const options: MoveOptions = {
+        targetHouseNumber: normalizeHouseNumber(String(body.targetHouseNumber ?? "")),
+        rentOwed: oneOf(body.rentOwed, ["move", "stay", "write_off"] as const, "move"),
+        utilitiesOwed: oneOf(body.utilitiesOwed, ["move", "stay", "write_off"] as const, "move"),
+        deposit: oneOf(body.deposit, ["carry", "same", "refund_new", "keep_new", "none"] as const, "carry"),
+        newDepositKsh: body.newDepositKsh == null || body.newDepositKsh === "" ? null : Math.round(Number(body.newDepositKsh)),
+        newRentKsh: Math.round(Number(body.newRentKsh)),
+        newDueDay: Math.round(Number(body.newDueDay)),
+        firstRent: oneOf(body.firstRent, ["this_month", "next_month"] as const, "this_month"),
+        oldHouseAfter: oneOf(body.oldHouseAfter, ["vacant", "keep_billing"] as const, "vacant"),
+        endTargetTenancy: body.endTargetTenancy === true,
+        targetBalance: body.targetBalance === "keep" || body.targetBalance === "write_off" ? body.targetBalance : undefined,
+        tenantName: String(body.tenantName ?? "").trim().slice(0, 120) || undefined
+      };
+      const problem = validateMoveOptions(options, fromHouse);
+      if (problem) return res.status(400).json({ error: problem });
+      const target = options.targetHouseNumber;
+      const targetUnit = await prisma.houseUnit.findFirst({
+        where: { buildingId: building.id, houseNumber: target, isActive: true }
+      });
+      if (!targetUnit) return res.status(404).json({ error: `House ${target} isn't set up in ${building.name}.` });
+
+      const targetTenancy = await prisma.tenancy.findFirst({
+        where: { buildingId: building.id, active: true, unitId: targetUnit.id },
+        include: { user: true }
+      });
+      if (targetTenancy && !options.endTargetTenancy) {
+        return res.status(409).json({
+          code: "TARGET_OCCUPIED",
+          error: `${targetTenancy.user.fullName} is still registered in house ${target}. Confirm they have left.`
+        });
+      }
+      await refreshRoomBillingHoldCache(true);
+      const targetSummary = await buildEmptyRoomLossSettlementSummary(building.id, target);
+      const targetRentNow = rentFiguresForHouse(building.id, target);
+      const targetOwedNowKsh = targetRentNow.owedNowKsh + targetSummary.utilityOutstandingKsh + targetSummary.roomChargesOutstandingKsh;
+      if (targetOwedNowKsh > 0 && !options.targetBalance) {
+        return res.status(409).json({
+          code: "TARGET_HAS_BALANCE",
+          error: `House ${target} still owes KSh ${targetOwedNowKsh.toLocaleString("en-US")}. Keep it for the tenant moving in, or write it off.`,
+          balance: { rentKsh: targetRentNow.owedNowKsh, utilitiesKsh: targetSummary.utilityOutstandingKsh, chargesKsh: targetSummary.roomChargesOutstandingKsh }
+        });
+      }
+
+      const now = new Date();
+      const month = billingMonthFromDate(now);
+      const fromRent = rentFiguresForHouse(building.id, fromHouse);
+      const plan = oldHouseRentAfterMove({
+        balanceKsh: Number(fromRent.rent?.balanceKsh ?? 0),
+        owedNowKsh: fromRent.owedNowKsh,
+        rentOwed: options.rentOwed,
+        oldHouseAfter: options.oldHouseAfter
+      });
+      const agreement = tenancy.agreement;
+      const deposit = depositAfterMove({
+        choice: options.deposit,
+        depositKsh: agreement?.depositKsh ?? null,
+        depositPaidKsh: Number(agreement?.depositPaidKsh ?? 0),
+        newDepositKsh: options.newDepositKsh
+      });
+      const tenantName = options.tenantName || tenancy.user.fullName;
+
+      // 1. People: the new house's old record ends, the tenancy moves, terms follow.
+      await prisma.$transaction(async (tx) => {
+        if (targetTenancy) {
+          await tx.tenancy.update({ where: { id: targetTenancy.id }, data: { active: false, endedAt: now } });
+          await tx.userSession.updateMany({ where: { residentTenancyId: targetTenancy.id, revokedAt: null }, data: { revokedAt: now } });
+        }
+        await tx.tenancy.update({ where: { id: tenancy.id }, data: { unitId: targetUnit.id } });
+        if (agreement) {
+          await tx.tenantAgreement.update({
+            where: { id: agreement.id },
+            data: {
+              houseNumber: target,
+              monthlyRentKsh: options.newRentKsh,
+              paymentDueDay: options.newDueDay,
+              depositKsh: deposit.depositKsh,
+              depositPaidKsh: deposit.depositPaidKsh
+            }
+          });
+        }
+        if (options.tenantName && options.tenantName !== tenancy.user.fullName) {
+          await tx.housingUser.update({ where: { id: tenancy.userId }, data: { fullName: options.tenantName } });
+        }
+        await tx.roomRentDefault.upsert({
+          where: { buildingId_houseNumber: { buildingId: building.id, houseNumber: target } },
+          update: { monthlyRentKsh: options.newRentKsh, paymentDueDay: options.newDueDay, active: true },
+          create: { buildingId: building.id, houseNumber: target, monthlyRentKsh: options.newRentKsh, paymentDueDay: options.newDueDay, active: true }
+        });
+      });
+
+      // 2. The new house's balance from before: kept or written off.
+      if (targetOwedNowKsh > 0 && options.targetBalance === "write_off") {
+        await settleRoomBalancesForResidentRemoval(building.id, target, "write_off", `Written off when the tenant of house ${fromHouse} moved in.`);
+      }
+
+      // 3. Utilities and house charges owed at the old house.
+      let utilitiesMovedKsh = 0;
+      let utilitiesWrittenOffKsh = 0;
+      if (options.utilitiesOwed !== "stay") {
+        const written = utilityBillingService.writeOffHouseBalances(
+          building.id,
+          fromHouse,
+          options.utilitiesOwed === "move" ? `Moved to house ${target} with the tenant.` : "Written off when the tenant moved."
+        );
+        const amount = Math.max(0, Math.round(Number(written.totalWrittenOffKsh ?? 0)));
+        if (options.utilitiesOwed === "move") utilitiesMovedKsh = amount;
+        else utilitiesWrittenOffKsh = amount;
+        for (const [id, item] of buildingExpenditures.entries()) {
+          if (item.buildingId !== building.id || normalizeHouseNumber(item.houseNumber ?? "") !== fromHouse || !item.chargeableToResident) continue;
+          const amountKsh = Math.max(0, Math.round(Number(item.amountKsh ?? 0)));
+          if (options.utilitiesOwed === "move") {
+            buildingExpenditures.set(id, { ...item, houseNumber: target });
+            utilitiesMovedKsh += amountKsh;
+          } else {
+            buildingExpenditures.set(id, { ...item, chargeableToResident: false, note: [item.note, "Written off when the tenant moved."].filter(Boolean).join(" ") });
+            utilitiesWrittenOffKsh += amountKsh;
+          }
+        }
+        if (amount > 0 && options.utilitiesOwed === "move") {
+          utilityBillingService.addBillCharge({
+            utilityType: "water",
+            buildingId: building.id,
+            houseNumber: target,
+            billingMonth: month,
+            amountKsh: amount,
+            dueDate: new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+            note: `Moved from house ${fromHouse}`
+          });
+        }
+        await persistUtilityBillingStateNow();
+        persistBuildingExpenditureState();
+      }
+
+      // 4. Rent: the old house keeps what the choices leave it.
+      if (fromRent.rent) {
+        rentLedgerService.upsertRentDue(building.id, fromHouse, {
+          monthlyRentKsh: fromRent.rent.monthlyRentKsh,
+          balanceKsh: plan.newBalanceKsh,
+          dueDate: fromRent.rent.dueDate,
+          note: `Tenant moved to house ${target}.`
+        });
+      }
+
+      // 5. Rent at the new house: its own month, plus anything that moved.
+      await cancelAutoRoomBillingHolds({ buildingId: building.id, houseNumber: target, actor, reason: `${tenantName} moved in from house ${fromHouse}.` });
+      await refreshRoomBillingHoldCache(true);
+      const targetRent = rentLedgerService.getRentDue(building.id, target);
+      const keepTarget = options.targetBalance !== "write_off";
+      const targetFigures = keepTarget ? rentFiguresForHouse(building.id, target).figures : null;
+      const cycleMonth = targetRent ? targetRent.currentBillingMonth : month;
+      const dueDate = targetRent
+        ? withDueDay(targetRent.dueDate, options.newDueDay)
+        : `${month}-${String(options.newDueDay).padStart(2, "0")}T00:00:00.000Z`;
+      const targetBalanceKsh = balanceForRentMonth({
+        month,
+        monthlyRentKsh: options.newRentKsh,
+        cycleMonth,
+        isBilled: (billingMonth) => !isRoomBillingHeld({ buildingId: building.id, houseNumber: target, kind: "rent", billingMonth }),
+        paidKsh: targetPaidThisMonth({
+          firstRent: options.firstRent,
+          newRentKsh: options.newRentKsh,
+          keepTargetBalance: keepTarget && Boolean(targetRent),
+          targetPaidThisMonthKsh: targetFigures?.paidKsh ?? 0
+        }),
+        earlierDueKsh: (keepTarget ? (targetFigures?.earlierDueKsh ?? 0) + (targetFigures?.penaltyDueKsh ?? 0) : 0) + plan.movedKsh
+      });
+      rentLedgerService.upsertRentDue(building.id, target, {
+        monthlyRentKsh: options.newRentKsh,
+        balanceKsh: targetBalanceKsh,
+        dueDate,
+        note: `${tenantName} moved in from house ${fromHouse}.`
+      });
+      await persistRentLedgerStateNow();
+
+      // 6. The old house afterwards.
+      if (options.oldHouseAfter === "vacant") {
+        await ensureAutoRoomBillingPause({
+          buildingId: building.id,
+          houseNumber: fromHouse,
+          actor,
+          startMonth: shiftMonth(month, 1),
+          endMonth: AUTO_ROOM_BILLING_HOLD_END_MONTH,
+          reason: "Auto-paused because the house is vacant after resident move-out."
+        });
+      }
+      await syncDerivedBuildingConfigurationState();
+
+      const fmt = (value: number) => `KSh ${Math.round(value).toLocaleString("en-US")}`;
+      const rentLine = options.rentOwed === "move"
+        ? `rent owed ${fmt(plan.movedKsh)} moved with them`
+        : options.rentOwed === "write_off" ? `rent owed ${fmt(plan.writtenOffKsh)} written off` : `rent owed ${fmt(fromRent.owedNowKsh)} stays with house ${fromHouse}`;
+      const utilityLine = options.utilitiesOwed === "move"
+        ? `utilities and charges ${fmt(utilitiesMovedKsh)} moved`
+        : options.utilitiesOwed === "write_off" ? `utilities and charges ${fmt(utilitiesWrittenOffKsh)} written off` : "utilities and charges stay";
+      const metadata = { options, plan, deposit, utilitiesMovedKsh, utilitiesWrittenOffKsh, targetBalanceKsh, endedTenancyId: targetTenancy?.id ?? null };
+      await recordRoomAccountAuditEvent({
+        buildingId: building.id,
+        houseNumber: fromHouse,
+        tenancyId: tenancy.id,
+        action: "resident.moved_out_to_house",
+        summary: `${tenantName} moved to house ${target}: ${rentLine}; ${utilityLine}. House ${fromHouse} ${options.oldHouseAfter === "vacant" ? "is now vacant (billing paused from next month)" : "keeps being billed"}.`,
+        actor,
+        metadata
+      });
+      if (targetTenancy) {
+        await recordRoomAccountAuditEvent({
+          buildingId: building.id,
+          houseNumber: target,
+          tenancyId: targetTenancy.id,
+          action: "resident.record_ended",
+          summary: `${targetTenancy.user.fullName}'s record ended (no longer lives here); nothing written off.`,
+          actor
+        });
+      }
+      await recordRoomAccountAuditEvent({
+        buildingId: building.id,
+        houseNumber: target,
+        tenancyId: tenancy.id,
+        action: "resident.moved_in_from_house",
+        summary: `${tenantName} moved in from house ${fromHouse}. Rent ${fmt(options.newRentKsh)}, pays on day ${options.newDueDay}, first rent ${options.firstRent === "this_month" ? "this month" : "next month"}. ${deposit.summary}${targetOwedNowKsh > 0 ? ` House's earlier balance ${fmt(targetOwedNowKsh)} ${options.targetBalance === "write_off" ? "written off" : "kept"}.` : ""}`,
+        actor,
+        metadata
+      });
+
+      return res.json({
+        data: {
+          from: fromHouse,
+          to: target,
+          tenantName,
+          oldHouseRentBalanceKsh: plan.newBalanceKsh,
+          newHouseRentBalanceKsh: targetBalanceKsh,
+          deposit
+        },
+        message: `${tenantName} is now in house ${target}.`
+      });
+    } catch (error) {
+      return next(error);
+    }
+  });
 
   app.delete(
     "/api/landlord/buildings/:buildingId/users/:userId",

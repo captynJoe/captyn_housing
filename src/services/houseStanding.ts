@@ -2,15 +2,16 @@
 // tenants-only promo. Housing owns the rule; WiFi only gets yes/no, the house
 // number and a reason, never amounts.
 //
-// Good standing = nothing overdue: no rent arrears from an earlier month, the
-// current month's rent not past its due date, and no utility bill overdue.
+// Good standing = nothing overdue and the deposit paid: no rent arrears from
+// an earlier month, the current month's rent not past its due date, no
+// utility bill overdue, and no part of the deposit (rent or utility) unpaid.
 // This month's dues that aren't late yet are fine. Rent rolls over 7 days
 // before the next due date, so last month's unpaid rent shows as arrears
 // while the status already says "due soon" -- arrears alone must block.
 // A house set to "not billed" has no new charges, so it qualifies unless it
 // still owes from before.
 
-export type HouseStandingReason = "good_standing" | "rent_overdue" | "utilities_overdue" | "not_a_tenant";
+export type HouseStandingReason = "good_standing" | "rent_overdue" | "utilities_overdue" | "deposit_due" | "not_a_tenant";
 
 export interface HouseStanding {
   eligible: boolean;
@@ -37,6 +38,8 @@ export function houseStanding(input: {
   houseNumber: string;
   rent: { status: string; balanceKsh: number; arrearsKsh?: number } | null;
   utilityBills: Array<{ status: string; balanceKsh: number }>;
+  // From the tenancy's agreement; null when no deposit was agreed.
+  deposit?: { depositKsh: number | null; depositPaidKsh: number | null; utilityDepositKsh: number | null; utilityDepositPaidKsh: number | null } | null;
 }): HouseStanding {
   const { houseNumber } = input;
   const rentArrears = Number(input.rent?.arrearsKsh ?? 0) > 0;
@@ -47,5 +50,16 @@ export function houseStanding(input: {
   if (input.utilityBills.some((bill) => bill.status === "overdue" && Number(bill.balanceKsh) > 0)) {
     return { eligible: false, reason: "utilities_overdue", houseNumber };
   }
+  if (depositOwedKsh(input.deposit) > 0) {
+    return { eligible: false, reason: "deposit_due", houseNumber };
+  }
   return { eligible: true, reason: "good_standing", houseNumber };
+}
+
+export function depositOwedKsh(deposit: {
+  depositKsh: number | null; depositPaidKsh: number | null; utilityDepositKsh: number | null; utilityDepositPaidKsh: number | null;
+} | null | undefined): number {
+  if (!deposit) return 0;
+  const owed = (agreed: number | null, paid: number | null) => (agreed == null ? 0 : Math.max(0, Number(agreed) - Number(paid ?? 0)));
+  return owed(deposit.depositKsh, deposit.depositPaidKsh) + owed(deposit.utilityDepositKsh, deposit.utilityDepositPaidKsh);
 }

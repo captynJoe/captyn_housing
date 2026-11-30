@@ -14830,7 +14830,11 @@ async function bootstrap() {
       const houseNumber = normalizeHouseNumber(tenancy.unit.houseNumber);
       const rent = rentLedgerService.getRentDue(buildingId, houseNumber);
       const utilityBills = utilityBillingService.listResidentVisibleBillsForHouse(buildingId, houseNumber, undefined, 60);
-      return res.json({ data: { ...houseStanding({ houseNumber, rent, utilityBills }), tenancyId: tenancy.id } });
+      const deposit = await repositoryContext.prisma.tenantAgreement.findUnique({
+        where: { tenancyId: tenancy.id },
+        select: { depositKsh: true, depositPaidKsh: true, utilityDepositKsh: true, utilityDepositPaidKsh: true }
+      });
+      return res.json({ data: { ...houseStanding({ houseNumber, rent, utilityBills, deposit }), tenancyId: tenancy.id } });
     } catch (error) {
       return next(error);
     }

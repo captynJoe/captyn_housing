@@ -34,3 +34,14 @@ test("only this month's rent, not yet due, is fine", () => {
   const result = houseStanding({ houseNumber: "9", rent: { status: "due_soon", balanceKsh: 8000, arrearsKsh: 0 }, utilityBills: [] });
   assert.equal(result.eligible, true);
 });
+
+test("any unpaid deposit blocks the promo, rent or utility", () => {
+  const paidUp = { status: "due_soon", balanceKsh: 5000, arrearsKsh: 0 };
+  // House 4, 29 Nov 2026: rent and water up to date, KSh 4,000 of the deposit unpaid.
+  const house4 = houseStanding({ houseNumber: "4", rent: paidUp, utilityBills: [], deposit: { depositKsh: 5000, depositPaidKsh: 1000, utilityDepositKsh: null, utilityDepositPaidKsh: null } });
+  assert.deepEqual(house4, { eligible: false, reason: "deposit_due", houseNumber: "4" });
+  assert.equal(houseStanding({ houseNumber: "5", rent: paidUp, utilityBills: [], deposit: { depositKsh: 5000, depositPaidKsh: 5000, utilityDepositKsh: 1000, utilityDepositPaidKsh: 0 } }).reason, "deposit_due");
+  assert.equal(houseStanding({ houseNumber: "6", rent: paidUp, utilityBills: [], deposit: { depositKsh: 5000, depositPaidKsh: 5000, utilityDepositKsh: null, utilityDepositPaidKsh: null } }).eligible, true);
+  assert.equal(houseStanding({ houseNumber: "7", rent: paidUp, utilityBills: [], deposit: null }).eligible, true, "no deposit agreed: nothing owed");
+  assert.equal(houseStanding({ houseNumber: "8", rent: { status: "overdue", balanceKsh: 100 }, utilityBills: [], deposit: { depositKsh: 5000, depositPaidKsh: 0, utilityDepositKsh: null, utilityDepositPaidKsh: null } }).reason, "rent_overdue", "overdue rent is said first");
+});

@@ -1,11 +1,12 @@
+import { Prisma } from "@prisma/client";
 import type {
   BuildingConfiguration,
-  Prisma,
   PrismaClient,
   UtilityBillingMode,
   WifiAccessMode
 } from "@prisma/client";
 import type { Building } from "../domain/types.js";
+import type { LeaseDocument } from "./leaseDocument.js";
 import type { BuildingPaymentAccessRecord } from "./paymentAccessService.js";
 
 export type BuildingConfigurationRecord = {
@@ -273,6 +274,33 @@ export class BuildingConfigurationService {
         })
       )
     );
+  }
+
+  // Sets or clears the building's lease PDF without touching its other settings.
+  async setLeaseDocument(
+    buildingId: string,
+    document: LeaseDocument | null,
+    actor?: UpdateActor
+  ): Promise<BuildingConfigurationRecord> {
+    const agreementPolicy = document
+      ? ({ ...document } as unknown as Prisma.InputJsonValue)
+      : Prisma.DbNull;
+    const row = await this.prisma.buildingConfiguration.upsert({
+      where: { buildingId },
+      update: {
+        agreementPolicy,
+        updatedByRole: actor?.role ?? null,
+        updatedByUserId: actor?.userId ?? null
+      },
+      create: {
+        buildingId,
+        ...DEFAULT_CONFIG,
+        agreementPolicy,
+        updatedByRole: actor?.role ?? null,
+        updatedByUserId: actor?.userId ?? null
+      }
+    });
+    return mapConfig(row);
   }
 
   async updateForBuilding(

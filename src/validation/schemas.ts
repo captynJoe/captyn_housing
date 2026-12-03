@@ -41,6 +41,17 @@ export const buildingMediaUpdateSchema = z.object({
   imageUrls: z.array(mediaAssetUrlSchema).max(6).default([])
 });
 
+export const buildingDetailsUpdateSchema = z
+  .object({
+    name: nonEmptyString.max(120).optional(),
+    address: nonEmptyString.max(160).optional(),
+    county: nonEmptyString.max(80).optional()
+  })
+  .refine(
+    (value) => value.name !== undefined || value.address !== undefined || value.county !== undefined,
+    { message: "Change the name, address or county." }
+  );
+
 export const deleteBuildingSchema = z.object({
   confirmBuildingId: nonEmptyString.max(80).optional(),
   confirmationText: z.literal("DELETE").optional()
@@ -1601,6 +1612,7 @@ export type LandlordAddBuildingHousesInput = z.infer<
   typeof landlordAddBuildingHousesSchema
 >;
 export type BuildingMediaUpdateInput = z.infer<typeof buildingMediaUpdateSchema>;
+export type BuildingDetailsUpdateInput = z.infer<typeof buildingDetailsUpdateSchema>;
 export type LandlordRemoveBuildingHouseInput = z.infer<
   typeof landlordRemoveBuildingHouseSchema
 >;

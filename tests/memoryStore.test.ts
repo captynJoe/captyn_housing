@@ -61,3 +61,15 @@ test("adds vacancy snapshots", async () => {
   assert.ok(snapshot);
   assert.equal(snapshot.repairs.length, 1);
 });
+
+test("edits a building's name, address and county", async () => {
+  const store = new MemoryStore();
+  const [building] = await store.listBuildings();
+
+  const updated = await store.updateBuildingDetails(building.id, { name: "Rosa Flats", county: "Kiambu" });
+
+  assert.equal(updated?.name, "Rosa Flats");
+  assert.equal(updated?.county, "Kiambu");
+  assert.equal(updated?.address, building.address);
+  assert.equal(await store.updateBuildingDetails("missing", { name: "X" }), undefined);
+});

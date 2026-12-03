@@ -11,6 +11,7 @@ import { formatBuildingId, parseBuildingIdSequence } from "../lib/brand.js";
 import type {
   CreateBuildingInput,
   BuildingMediaUpdateInput,
+  BuildingDetailsUpdateInput,
   LandlordAddBuildingHousesInput,
   CreateIncidentInput,
   CreateVacancySnapshotInput,
@@ -216,6 +217,33 @@ export class PrismaBuildingRepository implements BuildingRepository {
     }
 
     return mapBuilding(building);
+  }
+
+  async updateBuildingDetails(
+    buildingId: string,
+    input: BuildingDetailsUpdateInput
+  ): Promise<Building | undefined> {
+    const building = await this.prisma.building.update({
+      where: { id: buildingId },
+      data: {
+        name: input.name,
+        address: input.address,
+        county: input.county
+      },
+      include: {
+        incidents: { orderBy: { createdAt: "desc" } },
+        maintenanceRecords: { orderBy: { createdAt: "desc" } },
+        vacancySnapshots: { orderBy: { movedOutAt: "desc" } },
+        houseUnits: activeHouseUnitsInclude
+      }
+    }).catch((error: unknown) => {
+      if (typeof error === "object" && error && "code" in error && error.code === "P2025") {
+        return undefined;
+      }
+      throw error;
+    });
+
+    return building ? mapBuilding(building) : undefined;
   }
 
   async addHouseUnits(

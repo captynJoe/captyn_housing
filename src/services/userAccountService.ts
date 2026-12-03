@@ -2920,6 +2920,7 @@ export class UserAccountService {
   async acknowledgeActiveTenantAgreement(input: {
     buildingId: string; houseNumber: string; residentUserId: string;
     method: "resident_portal" | "staff_witnessed"; actorUserId?: string; actorName: string; note?: string;
+    leaseDocument?: { documentUrl: string; documentFileName: string } | null;
   }) {
     const houseNumber = normalizeHouseNumber(input.houseNumber);
     const tenancy = await this.prisma.tenancy.findFirst({
@@ -2938,7 +2939,7 @@ export class UserAccountService {
         data: {
           tenantAgreementId: agreement.id, method: input.method, actorUserId: input.actorUserId ?? input.residentUserId,
           actorName: input.actorName, note: normalizeOptionalText(input.note) ?? null,
-          termsSnapshot: { leaseStartDate: agreement.leaseStartDate?.toISOString() ?? null, leaseEndDate: agreement.leaseEndDate?.toISOString() ?? null, monthlyRentKsh: agreement.monthlyRentKsh, depositKsh: agreement.depositKsh, utilityDepositKsh: agreement.utilityDepositKsh, paymentDueDay: agreement.paymentDueDay, specialTerms: agreement.specialTerms }
+          termsSnapshot: { leaseStartDate: agreement.leaseStartDate?.toISOString() ?? null, leaseEndDate: agreement.leaseEndDate?.toISOString() ?? null, monthlyRentKsh: agreement.monthlyRentKsh, depositKsh: agreement.depositKsh, utilityDepositKsh: agreement.utilityDepositKsh, paymentDueDay: agreement.paymentDueDay, specialTerms: agreement.specialTerms, leaseDocument: input.leaseDocument ? { documentUrl: input.leaseDocument.documentUrl, documentFileName: input.leaseDocument.documentFileName } : null }
         }
       });
       return agreement;

@@ -237,6 +237,13 @@ const closeCreateBuildingDrawerBtnEl = document.getElementById(
 const closeBuildingDrawerBtnEl = document.getElementById("close-building-drawer-btn");
 const buildingDrawerEl = document.getElementById("building-drawer");
 const buildingDrawerBackdropEl = document.getElementById("building-drawer-backdrop");
+const editBuildingDrawerEl = document.getElementById("edit-building-drawer");
+const closeEditBuildingDrawerBtnEl = document.getElementById("close-edit-building-drawer-btn");
+const editBuildingFormEl = document.getElementById("edit-building-form");
+const editBuildingNameEl = document.getElementById("edit-building-name");
+const editBuildingCountyEl = document.getElementById("edit-building-county");
+const editBuildingAddressEl = document.getElementById("edit-building-address");
+let editBuildingId = "";
 const residentDrawerEl = document.getElementById("resident-drawer");
 const residentDrawerBackdropEl = document.getElementById("resident-drawer-backdrop");
 const residentDrawerBodyEl = document.getElementById("resident-drawer-body");
@@ -312,6 +319,14 @@ const buildingPhotoBuildingSelectEl = document.getElementById(
 );
 const buildingPhotoFileEl = document.getElementById("building-photo-file");
 const buildingPhotoPreviewEl = document.getElementById("building-photo-preview");
+const leaseDocumentCardEl = document.getElementById("lease-document-card");
+const leaseDocumentFormEl = document.getElementById("lease-document-form");
+const leaseDocumentBuildingSelectEl = document.getElementById("lease-document-building-select");
+const leaseDocumentFileEl = document.getElementById("lease-document-file");
+const leaseDocumentCurrentEl = document.getElementById("lease-document-current");
+const leaseDocumentLinkEl = document.getElementById("lease-document-link");
+const leaseDocumentRemoveEl = document.getElementById("lease-document-remove");
+let leaseDocumentLoadedFor = "";
 const ownerStaffManagementPanelEl = document.getElementById(
   "owner-staff-management-panel"
 );
@@ -1857,6 +1872,30 @@ function closeCreateBuildingDrawer() {
   ) {
     buildingDrawerBackdropEl.classList.add("hidden");
   }
+}
+
+function openEditBuildingDrawer(buildingId) {
+  const building = state.buildings.find((item) => item.id === buildingId);
+  if (!(editBuildingDrawerEl instanceof HTMLElement) || !building) {
+    return;
+  }
+  closeCreateBuildingDrawer();
+  closeBuildingDrawer();
+  editBuildingId = buildingId;
+  if (editBuildingNameEl instanceof HTMLInputElement) editBuildingNameEl.value = building.name ?? "";
+  if (editBuildingCountyEl instanceof HTMLInputElement) editBuildingCountyEl.value = building.county ?? "";
+  if (editBuildingAddressEl instanceof HTMLInputElement) editBuildingAddressEl.value = building.address ?? "";
+  editBuildingDrawerEl.classList.remove("hidden");
+  buildingDrawerBackdropEl?.classList.remove("hidden");
+}
+
+function closeEditBuildingDrawer() {
+  if (!(editBuildingDrawerEl instanceof HTMLElement) || editBuildingDrawerEl.classList.contains("hidden")) {
+    return;
+  }
+  editBuildingDrawerEl.classList.add("hidden");
+  editBuildingId = "";
+  buildingDrawerBackdropEl?.classList.add("hidden");
 }
 
 function openBuildingDrawer(buildingId) {
@@ -5323,6 +5362,62 @@ function renderBuildingPhotoOptions() {
   syncBuildingPhotoPreview();
 }
 
+function renderLeaseDocumentOptions() {
+  leaseDocumentCardEl?.classList.toggle("hidden", isCaretakerRole());
+  if (!(leaseDocumentBuildingSelectEl instanceof HTMLSelectElement) || isCaretakerRole()) {
+    return;
+  }
+  const buildings = Array.isArray(state.buildings) ? state.buildings : [];
+  const selected = String(leaseDocumentBuildingSelectEl.value || "").trim();
+  const nextSelected = buildings.some((item) => item.id === selected)
+    ? selected
+    : buildings.some((item) => item.id === state.selectedRoomBuildingId)
+      ? state.selectedRoomBuildingId
+      : buildings[0]?.id ?? "";
+  leaseDocumentBuildingSelectEl.replaceChildren(
+    ...buildings.map((building) => {
+      const option = document.createElement("option");
+      option.value = building.id;
+      option.textContent = getBuildingDisplayName(building);
+      option.selected = building.id === nextSelected;
+      return option;
+    })
+  );
+  leaseDocumentBuildingSelectEl.disabled = buildings.length === 0;
+  if (nextSelected !== leaseDocumentLoadedFor) {
+    void loadLeaseDocument();
+  }
+}
+
+function showLeaseDocument(configuration) {
+  const documentUrl = String(configuration?.agreementPolicy?.documentUrl ?? "").trim();
+  leaseDocumentCurrentEl?.classList.toggle("hidden", !documentUrl);
+  if (leaseDocumentLinkEl instanceof HTMLAnchorElement) {
+    leaseDocumentLinkEl.href = documentUrl || "#";
+    leaseDocumentLinkEl.textContent =
+      String(configuration?.agreementPolicy?.documentFileName ?? "").trim() || "Lease.pdf";
+  }
+}
+
+async function loadLeaseDocument() {
+  const buildingId = String(leaseDocumentBuildingSelectEl?.value ?? "").trim();
+  leaseDocumentLoadedFor = buildingId;
+  showLeaseDocument(null);
+  if (!buildingId) {
+    return;
+  }
+  try {
+    const payload = await requestJson(
+      `/api/landlord/buildings/${encodeURIComponent(buildingId)}/configuration`
+    );
+    if (String(leaseDocumentBuildingSelectEl?.value ?? "").trim() === buildingId) {
+      showLeaseDocument(payload.data);
+    }
+  } catch (error) {
+    handleLandlordError(error, "Failed to load the lease.");
+  }
+}
+
 function renderGlobalSearchBuildingOptions() {
   if (!(landlordGlobalSearchBuildingEl instanceof HTMLSelectElement)) {
     return;
@@ -5697,6 +5792,17 @@ function renderBuildings(rows) {
           Add Houses
         </button>
       `;
+    const editBuildingButton = isCaretakerRole()
+      ? ""
+      : `
+        <button
+          type="button"
+          data-action="edit-building"
+          data-building-id="${escapeHtml(item.id)}"
+        >
+          Edit
+        </button>
+      `;
     const deleteBuildingButton = isCaretakerRole()
       ? ""
       : `
@@ -5732,6 +5838,7 @@ function renderBuildings(rows) {
         <div class="action-row">
           ${useBuildingButton}
           ${addRoomsButton}
+          ${editBuildingButton}
           ${deleteBuildingButton}
         </div>
       </td>
@@ -10815,7 +10922,7 @@ function buildRentRecordRows(data) {
       rentKsh: note ? null : house.rentKsh,
       rentPaidKsh: note ? null : house.rentPaidKsh,
       rentBalanceKsh: note ? null : house.rentShortKsh,
-      arrearsKsh: occupied ? house.earlierDueKsh : null,
+      arrearsKsh: occupied && !house.closeUnknown ? house.earlierDueKsh : null,
       depositKsh: occupied && !depositToCheck ? house.depositNeededKsh : null,
       depositPaidKsh: occupied && !depositToCheck ? house.depositPaidKsh : null,
       depositBalanceKsh: occupied && !depositToCheck ? Math.max(0, house.depositNeededKsh - house.depositPaidKsh) : null,
@@ -10857,6 +10964,9 @@ function buildPerformanceReportHtml(data) {
   const rentArrearsTotal = sumRentRecordColumn(rows, "rentBalanceKsh") + sumRentRecordColumn(rows, "arrearsKsh");
   const depositArrearsTotal = sumRentRecordColumn(rows, "depositBalanceKsh");
   const toCheck = rows.filter((row) => row.depositNote).length;
+  const closeUnknown = (Array.isArray(data?.houses) ? data.houses : [])
+    .filter((house) => house.closeUnknown)
+    .map((house) => house.houseNumber);
   const footer = (page) => `<p class="rr-footer">${escapeHtml(buildingName.toUpperCase())} | ${escapeHtml(monthLabel)} | PAGE ${page}</p>`;
   const head = `
     <header class="rr-head">
@@ -10886,7 +10996,7 @@ function buildPerformanceReportHtml(data) {
         <tfoot><tr><td>TOTAL</td><td></td>${columns.map((column) => `<td>${amount(sumRentRecordColumn(rows, column.key))}</td>`).join("")}</tr></tfoot>
       </table>
       ${notReported.length ? `<p class="rr-legend"><span class="rr-swatch"></span>Paid to ${escapeHtml(agentName)} but not in ${escapeHtml(agentName)}'s report: houses ${notReported.map((row) => escapeHtml(row.houseNumber)).join(", ")} — KSh ${amount(notReportedKsh)}.</p>` : ""}
-      <p class="rr-source">Rent paid = this month's rent covered. Arrears = rent owed from earlier months${data.isCurrentMonth ? "" : " (shown for the current month only)"}. Amount paid = all money received from the house this month (rent, deposit, utilities).${toCheck ? ` Deposit TO CHECK = no deposit recorded yet (${toCheck} houses).` : ""} Prepared ${escapeHtml(formatReportDate())}.</p>
+      <p class="rr-source">Rent paid = this month's rent covered. Arrears = rent owed from earlier months${data.isCurrentMonth ? "" : " at the month's end"}.${closeUnknown.length ? ` Balance set after the month (${escapeHtml(closeUnknown.join(", "))}): rent paid = rent received this month, no arrears shown.` : ""} Amount paid = all money received from the house this month (rent, deposit, utilities).${toCheck ? ` Deposit TO CHECK = no deposit recorded yet (${toCheck} houses).` : ""} Prepared ${escapeHtml(formatReportDate())}.</p>
       ${footer(1)}
     </section>
 
@@ -11930,6 +12040,7 @@ async function loadBuildings() {
   renderBuildings(state.buildings);
   renderRoomBuildingOptions();
   renderBuildingPhotoOptions();
+  renderLeaseDocumentOptions();
   renderGlobalSearchBuildingOptions();
   renderRegistryBuildingOptions();
   syncPaymentCorrectionBuildingOptions();
@@ -12393,6 +12504,7 @@ function applyLandlordStartupData(startup, options = {}) {
   renderBuildings(state.buildings);
   renderRoomBuildingOptions();
   renderBuildingPhotoOptions();
+  renderLeaseDocumentOptions();
   renderGlobalSearchBuildingOptions();
   renderRegistryBuildingOptions();
   renderResidentsBuildingOptions();
@@ -12632,6 +12744,47 @@ closeBuildingDrawerBtnEl?.addEventListener("click", () => {
 buildingDrawerBackdropEl?.addEventListener("click", () => {
   closeCreateBuildingDrawer();
   closeBuildingDrawer();
+  closeEditBuildingDrawer();
+});
+
+closeEditBuildingDrawerBtnEl?.addEventListener("click", () => {
+  closeEditBuildingDrawer();
+});
+
+editBuildingFormEl?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  clearError();
+  const buildingId = editBuildingId;
+  if (!buildingId) {
+    return;
+  }
+  const value = (el) => (el instanceof HTMLInputElement ? el.value.trim() : "");
+  void (async () => {
+    const submitButton = editBuildingFormEl.querySelector("button[type='submit']");
+    if (submitButton instanceof HTMLButtonElement) {
+      submitButton.disabled = true;
+    }
+    try {
+      await requestJson(`/api/landlord/buildings/${encodeURIComponent(buildingId)}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          name: value(editBuildingNameEl),
+          county: value(editBuildingCountyEl),
+          address: value(editBuildingAddressEl)
+        })
+      });
+      closeEditBuildingDrawer();
+      setStatus("Building saved.");
+      await loadBuildings();
+    } catch (error) {
+      handleLandlordError(error, "Failed to save the building.");
+    } finally {
+      if (submitButton instanceof HTMLButtonElement) {
+        submitButton.disabled = false;
+      }
+    }
+  })();
 });
 
 buildingExistingRoomsEl?.addEventListener("click", (event) => {
@@ -13862,6 +14015,75 @@ buildingPhotoBuildingSelectEl?.addEventListener("change", () => {
   syncBuildingPhotoPreview();
 });
 
+leaseDocumentBuildingSelectEl?.addEventListener("change", () => {
+  void loadLeaseDocument();
+});
+
+leaseDocumentFormEl?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  clearError();
+  const buildingId = String(leaseDocumentBuildingSelectEl?.value ?? "").trim();
+  const file = leaseDocumentFileEl instanceof HTMLInputElement ? leaseDocumentFileEl.files?.[0] : null;
+  if (!buildingId) {
+    showError("Select a building first.");
+    return;
+  }
+  if (!file) {
+    showError("Choose the lease PDF.");
+    return;
+  }
+  if (file.size > 15 * 1024 * 1024) {
+    showError("The lease must be 15 MB or smaller.");
+    return;
+  }
+  void (async () => {
+    const submitButton = leaseDocumentFormEl.querySelector("button[type='submit']");
+    if (submitButton instanceof HTMLButtonElement) {
+      submitButton.disabled = true;
+    }
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      setStatus("Uploading lease...");
+      const payload = await requestJson(
+        `/api/landlord/buildings/${encodeURIComponent(buildingId)}/lease-document`,
+        { method: "PUT", body }
+      );
+      if (leaseDocumentFileEl instanceof HTMLInputElement) {
+        leaseDocumentFileEl.value = "";
+      }
+      showLeaseDocument(payload.data);
+      setStatus("Lease saved.");
+    } catch (error) {
+      handleLandlordError(error, "Failed to save the lease.");
+    } finally {
+      if (submitButton instanceof HTMLButtonElement) {
+        submitButton.disabled = false;
+      }
+    }
+  })();
+});
+
+leaseDocumentRemoveEl?.addEventListener("click", () => {
+  const buildingId = String(leaseDocumentBuildingSelectEl?.value ?? "").trim();
+  if (!buildingId || !window.confirm("Remove this building's lease? Tenants will no longer see it.")) {
+    return;
+  }
+  clearError();
+  void (async () => {
+    try {
+      const payload = await requestJson(
+        `/api/landlord/buildings/${encodeURIComponent(buildingId)}/lease-document`,
+        { method: "DELETE" }
+      );
+      showLeaseDocument(payload.data);
+      setStatus("Lease removed.");
+    } catch (error) {
+      handleLandlordError(error, "Failed to remove the lease.");
+    }
+  })();
+});
+
 buildingPhotoFileEl?.addEventListener("change", () => {
   syncBuildingPhotoPreview();
 });
@@ -13879,6 +14101,11 @@ buildingsBodyEl.addEventListener("click", (event) => {
 
   if (target.dataset.action === "open-room-drawer") {
     openBuildingDrawer(buildingId);
+    return;
+  }
+
+  if (target.dataset.action === "edit-building") {
+    openEditBuildingDrawer(buildingId);
     return;
   }
 

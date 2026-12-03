@@ -354,6 +354,27 @@
             </div>
           </div>
 
+          <div id="lease-document-card" class="package-card hidden">
+            <div class="panel-head">
+              <h3>Lease</h3>
+            </div>
+            <form id="lease-document-form" class="inline-fields compact-fields">
+              <label>
+                Building
+                <select id="lease-document-building-select"></select>
+              </label>
+              <label>
+                Lease PDF
+                <input id="lease-document-file" type="file" accept="application/pdf,.pdf" />
+              </label>
+              <button type="submit">Save Lease</button>
+            </form>
+            <div id="lease-document-current" class="action-row hidden">
+              <a id="lease-document-link" href="#" target="_blank" rel="noopener"></a>
+              <button id="lease-document-remove" type="button" class="ghost-btn">Remove</button>
+            </div>
+          </div>
+
           <div id="owner-staff-management-panel" class="package-card">
             <div class="panel-head">
               <h3>Staff Access</h3>
@@ -2157,6 +2178,29 @@
 
 
           <button type="submit">Create Building</button>
+        </form>
+      </aside>
+      <aside id="edit-building-drawer" class="landlord-drawer hidden" aria-label="Edit building">
+        <header class="landlord-drawer-head">
+          <h2>Edit Building</h2>
+          <button id="close-edit-building-drawer-btn" type="button" class="ghost-btn">Close</button>
+        </header>
+        <form id="edit-building-form" class="package-card landlord-drawer-form">
+          <div class="inline-fields compact-fields">
+            <label>
+              Building Name
+              <input id="edit-building-name" type="text" maxlength="120" required />
+            </label>
+            <label>
+              County
+              <input id="edit-building-county" type="text" maxlength="80" required />
+            </label>
+          </div>
+          <label>
+            Address
+            <input id="edit-building-address" type="text" maxlength="160" required />
+          </label>
+          <button type="submit">Save</button>
         </form>
       </aside>
       <aside id="building-drawer" class="landlord-drawer hidden" aria-label="Add houses">

@@ -1,6 +1,6 @@
 import "dotenv/config";
 import { houseStanding, phoneVariants, type HouseStanding } from "./services/houseStanding.js";
-import { balanceForRentMonth, rentMonthFigures, shiftMonth, type RentMonthFigures } from "./services/rentMonth.js";
+import { balanceForRentMonth, rentMonthAtClose, rentMonthFigures, shiftMonth, type RentMonthFigures } from "./services/rentMonth.js";
 import {
   depositAfterMove,
   oldHouseRentAfterMove,
@@ -40,6 +40,12 @@ import {
 } from "./lib/captynWallet.js";
 import { DarajaClient, formatDarajaMsisdn } from "./lib/mpesa/darajaClient.js";
 import { BRAND_NAME, BRAND_SLUG, INTERNAL_EMAIL_DOMAIN } from "./lib/brand.js";
+import {
+  LEASE_DOCUMENT_MAX_BYTES,
+  leaseDocumentFileName,
+  looksLikePdf,
+  readLeaseDocument
+} from "./services/leaseDocument.js";
 import { createRepositoryContext } from "./repositories/createRepositoryContext.js";
 import {
   AdminAuthService,
@@ -145,6 +151,7 @@ import {
   depositRefundRecordSchema,
   createBuildingSchema,
   buildingMediaUpdateSchema,
+  buildingDetailsUpdateSchema,
   deleteBuildingSchema,
   createIncidentSchema,
   createUserReportSchema,
@@ -346,6 +353,21 @@ const RENT_LEDGER_STATE_KEY = "rent_ledger_v1";
 const RENT_PAYMENT_ARRANGEMENTS_STATE_KEY = "rent_payment_arrangements_v1";
 const HOUSE_ABSENCE_NOTICES_STATE_KEY = "house_absence_notices_v1";
 const AGENT_MONTH_CHECKS_STATE_KEY = "agent_month_checks_v1";
+// Audit actions that set a house's rent balance outright (see rentMonthAtClose).
+const RENT_BALANCE_SET_AUDIT_ACTIONS = [
+  "rent.profile.updated",
+  "rent.profile.bulk_updated",
+  "rent.room_default.updated",
+  "rent.sheet.month_set",
+  "rent.current_month_paid.updated",
+  "rent.opening_arrears.recorded",
+  "balance.adjusted",
+  "balance.rent.adjusted",
+  "resident.removed",
+  "resident.moved_out_to_house",
+  "resident.moved_in_from_house",
+  "resident.record_ended"
+];
 const HOUSE_HELD_DEPOSITS_STATE_KEY = "house_held_deposits_v1";
 const UTILITY_BILLING_STATE_KEY = "utility_billing_v1";
 const UTILITY_BULK_SUBMISSION_AUDIT_STATE_KEY = "utility_bulk_submission_audit_v1";
@@ -10207,6 +10229,7 @@ async function bootstrap() {
               },
           resident: data.resident,
           agreement: data.agreement,
+          leaseDocument: await getBuildingLeaseDocument(session.buildingId),
           identityRequirement: buildResidentIdentityRequirement(
             session,
             data.agreement
@@ -11669,6 +11692,31 @@ async function bootstrap() {
     }
   });
 
+  app.patch("/api/landlord/buildings/:buildingId", async (req, res, next) => {
+    try {
+      const context = await resolveLandlordAccessContext(req, res);
+      if (!context) {
+        return;
+      }
+      if (context.role === "caretaker") {
+        return res.status(403).json({ error: "Caretaker accounts cannot edit buildings." });
+      }
+      const buildingId = req.params.buildingId?.trim() ?? "";
+      if (!(await canManageBuildingFromLandlordContext(context, buildingId))) {
+        return res.status(403).json({ error: "Building access denied" });
+      }
+      const parsed = buildingDetailsUpdateSchema.parse(req.body ?? {});
+      const updated = await store.updateBuildingDetails(buildingId, parsed);
+      if (!updated) {
+        return res.status(404).json({ error: "Building not found" });
+      }
+      logHousingEvent("building.details_updated", { buildingId, fields: Object.keys(parsed) });
+      return res.json({ data: updated, role: context.role });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
   app.get("/api/landlord/payment-access-controls", async (req, res, next) => {
     try {
       const context = await resolveLandlordAccessContext(req, res);
@@ -11827,6 +11875,113 @@ async function bootstrap() {
       }
     }
   );
+
+  // The building's lease PDF, shown to tenants with their agreement.
+  const getBuildingLeaseDocument = async (buildingId: string) => {
+    if (!buildingConfigurationService) {
+      return null;
+    }
+    const configuration = await buildingConfigurationService.getForBuilding(buildingId);
+    return readLeaseDocument(configuration?.agreementPolicy);
+  };
+
+  const resolveLeaseDocumentBuilding = async (req: express.Request, res: express.Response) => {
+    const context = await resolveLandlordAccessContext(req, res);
+    if (!context) {
+      return null;
+    }
+    if (context.role === "caretaker") {
+      res.status(403).json({ error: "Caretaker accounts cannot change the lease." });
+      return null;
+    }
+    if (!buildingConfigurationService) {
+      res.status(503).json({ error: "Building configuration requires database connection." });
+      return null;
+    }
+    const building = await store.getBuilding(req.params.buildingId?.trim() ?? "");
+    if (!building) {
+      res.status(404).json({ error: "Building not found" });
+      return null;
+    }
+    if (!(await canManageBuildingFromLandlordContext(context, building.id))) {
+      res.status(403).json({ error: "Building access denied" });
+      return null;
+    }
+    await buildingConfigurationService.ensureDefaultsForBuildings([building]);
+    return { context, building, configurations: buildingConfigurationService };
+  };
+
+  app.put("/api/landlord/buildings/:buildingId/lease-document", async (req, res, next) => {
+    try {
+      if (Number(req.headers["content-length"] ?? 0) > LEASE_DOCUMENT_MAX_BYTES + 64 * 1024) {
+        return res.status(413).json({ error: "The lease must be 15 MB or smaller." });
+      }
+      const resolved = await resolveLeaseDocumentBuilding(req, res);
+      if (!resolved) {
+        return;
+      }
+      const { context, building, configurations } = resolved;
+      const formData = await parseMultipartFormData(req);
+      const fileEntry = formData.get("file");
+      if (!isMultipartFileLike(fileEntry)) {
+        return res.status(400).json({ error: "Choose the lease PDF." });
+      }
+      const buffer = Buffer.from(await fileEntry.arrayBuffer());
+      if (buffer.byteLength === 0) {
+        return res.status(400).json({ error: "The file is empty." });
+      }
+      if (buffer.byteLength > LEASE_DOCUMENT_MAX_BYTES) {
+        return res.status(413).json({ error: "The lease must be 15 MB or smaller." });
+      }
+      if (!looksLikePdf(buffer)) {
+        return res.status(400).json({ error: "The lease must be a PDF." });
+      }
+
+      const folder = ["leases", normalizeUploadFolderSegment(building.id, "building")];
+      const filename = `${Date.now().toString(36)}-${randomUUID().slice(0, 8)}.pdf`;
+      await mkdir(path.join(uploadsDir, ...folder), { recursive: true });
+      await writeFile(path.join(uploadsDir, ...folder, filename), buffer);
+
+      const documentUrl = `/${path.posix.join("uploads", ...folder, filename)}`;
+      const data = await configurations.setLeaseDocument(
+        building.id,
+        {
+          documentUrl,
+          documentFileName: leaseDocumentFileName(fileEntry.name),
+          uploadedAt: new Date().toISOString(),
+          uploadedByUserId: context.userId ?? null,
+          uploadedByName: null
+        },
+        { role: context.role, userId: context.userId }
+      );
+      logHousingEvent("lease_document.uploaded", {
+        buildingId: building.id,
+        documentUrl,
+        sizeBytes: buffer.byteLength
+      });
+      return res.json({ data: { ...data, buildingName: building.name }, role: context.role });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.delete("/api/landlord/buildings/:buildingId/lease-document", async (req, res, next) => {
+    try {
+      const resolved = await resolveLeaseDocumentBuilding(req, res);
+      if (!resolved) {
+        return;
+      }
+      const { context, building, configurations } = resolved;
+      const data = await configurations.setLeaseDocument(building.id, null, {
+        role: context.role,
+        userId: context.userId
+      });
+      logHousingEvent("lease_document.removed", { buildingId: building.id });
+      return res.json({ data: { ...data, buildingName: building.name }, role: context.role });
+    } catch (error) {
+      return next(error);
+    }
+  });
 
   app.patch(
     "/api/landlord/buildings/:buildingId/configuration",
@@ -18055,6 +18210,40 @@ async function bootstrap() {
       }
       const inMonth = (value?: string) => String(value ?? "").slice(0, 7) === month;
       const isCurrentMonth = month === billingMonthFromDate(new Date());
+      // Past month: each house's rent as the ledger stood when the month
+      // ended. A balance set after the month, before the ledger kept what it
+      // replaced, can't be worked back past; those houses fall back to rent
+      // received during the month.
+      const closeAt = new Date(`${shiftMonth(month, 1)}-01T00:00:00.000Z`);
+      const balanceSetsSince = new Date(rentLedgerService.getBalanceSetsSince());
+      const untraceableHouses = new Set<string>();
+      if (!isCurrentMonth && repositoryContext.prisma && closeAt < balanceSetsSince) {
+        const rows = await repositoryContext.prisma.roomAccountAuditEvent.findMany({
+          where: {
+            buildingId: building.id,
+            action: { in: RENT_BALANCE_SET_AUDIT_ACTIONS },
+            createdAt: { gte: closeAt, lt: balanceSetsSince }
+          },
+          select: { houseNumber: true }
+        });
+        rows.forEach((item) => untraceableHouses.add(normalizeHouseNumber(item.houseNumber)));
+      }
+      const rentAtMonthClose = (buildingIdForHouse: string, houseNumber: string) => {
+        if (untraceableHouses.has(normalizeHouseNumber(houseNumber))) return undefined;
+        const rent = rentLedgerService.getRentDue(buildingIdForHouse, houseNumber);
+        if (!rent?.dueDate) return undefined;
+        return rentMonthAtClose({
+          month,
+          monthlyRentKsh: rent.monthlyRentKsh,
+          balanceKsh: rent.balanceKsh,
+          creditKsh: rent.creditKsh,
+          cycleDueDate: rent.dueDate,
+          isBilled: (billingMonth) => !isRoomBillingHeld({ buildingId: buildingIdForHouse, houseNumber, kind: "rent", billingMonth }),
+          latePenaltyCharges: rent.latePenaltyCharges,
+          payments: rent.payments,
+          balanceSets: rent.balanceSets
+        });
+      };
       const rentPayments = rentLedgerService.listPayments({ buildingId }).filter((item) => inMonth(item.paidAt));
       const utilityPayments = utilityBillingService.listPayments({ buildingId, limit: 2_000 }).filter((item) => inMonth(item.paidAt));
       const approvedDeposits = [...residentPaymentReports.values()].filter((item) =>
@@ -18212,6 +18401,7 @@ async function bootstrap() {
           isCurrentMonth,
           payments,
           houses: (await listLandlordResidentDirectoryRows([building])).map((row) => ({
+            monthAtClose: isCurrentMonth ? undefined : rentAtMonthClose(building.id, row.houseNumber),
             houseNumber: row.houseNumber,
             residentName: row.residentName,
             hasActiveResident: row.hasActiveResident,
@@ -18877,6 +19067,7 @@ async function bootstrap() {
       const agreement = await userAccountService.acknowledgeActiveTenantAgreement({
         buildingId: session.buildingId, houseNumber: session.houseNumber, residentUserId: session.userId,
         method: "resident_portal", actorUserId: session.userId, actorName: current.resident.fullName,
+        leaseDocument: await getBuildingLeaseDocument(session.buildingId),
         note: typeof req.body?.note === "string" ? req.body.note.slice(0, 500) : undefined
       });
       return res.json({ data: agreement });
@@ -18904,6 +19095,7 @@ async function bootstrap() {
         const agreement = await userAccountService.acknowledgeActiveTenantAgreement({
           buildingId: building.id, houseNumber, residentUserId: current.resident.userId, method: "staff_witnessed",
           actorUserId: context.userId, actorName: "Management",
+          leaseDocument: await getBuildingLeaseDocument(building.id),
           note: typeof req.body?.note === "string" ? req.body.note.slice(0, 500) : undefined
         });
         return res.json({ data: agreement });

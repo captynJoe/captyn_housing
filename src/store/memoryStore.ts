@@ -5,6 +5,7 @@ import { formatBuildingId } from "../lib/brand.js";
 import type {
   CreateBuildingInput,
   BuildingMediaUpdateInput,
+  BuildingDetailsUpdateInput,
   LandlordAddBuildingHousesInput,
   CreateIncidentInput,
   CreateVacancySnapshotInput,
@@ -73,6 +74,22 @@ export class MemoryStore implements BuildingRepository {
       ...building.media,
       imageUrls: [...input.imageUrls]
     };
+    building.updatedAt = new Date().toISOString();
+    return building;
+  }
+
+  async updateBuildingDetails(
+    buildingId: string,
+    input: BuildingDetailsUpdateInput
+  ): Promise<Building | undefined> {
+    const building = this.buildings.get(buildingId);
+    if (!building) {
+      return undefined;
+    }
+
+    building.name = input.name ?? building.name;
+    building.address = input.address ?? building.address;
+    building.county = input.county ?? building.county;
     building.updatedAt = new Date().toISOString();
     return building;
   }

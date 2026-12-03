@@ -25,6 +25,7 @@ import type {
   UserLoginInput,
   UserRegisterInput
 } from "../validation/schemas.js";
+import { INTERNAL_EMAIL_DOMAIN } from "../lib/brand.js";
 
 type LoginRateRecord = {
   attempts: number;
@@ -1518,7 +1519,7 @@ export class UserAccountService {
   ): Promise<string> {
     const digits = phoneNumber.replace(/\D/g, "");
     const base = digits ? `resident.${digits}` : `resident.${randomBytes(4).toString("hex")}`;
-    const domain = "resident.captyn.local";
+    const domain = `resident.${INTERNAL_EMAIL_DOMAIN}`;
 
     for (let attempt = 0; attempt < 100; attempt += 1) {
       const suffix = attempt === 0 ? "" : `.${attempt}`;

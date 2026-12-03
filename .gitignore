@@ -15,3 +15,6 @@ generated/prisma/
 # Runtime payment records and uploaded customer media must stay out of Git.
 /data/
 /uploads/
+
+# Branded copies of public/ for other deployments (npm run build:brand).
+/dist-brands/

@@ -39,6 +39,7 @@ import {
   upsertCaptynPayoutProfile
 } from "./lib/captynWallet.js";
 import { DarajaClient, formatDarajaMsisdn } from "./lib/mpesa/darajaClient.js";
+import { BRAND_NAME, BRAND_SLUG, INTERNAL_EMAIL_DOMAIN } from "./lib/brand.js";
 import { createRepositoryContext } from "./repositories/createRepositoryContext.js";
 import {
   AdminAuthService,
@@ -219,7 +220,7 @@ import {
 } from "./validation/schemas.js";
 
 const port = Number(process.env.PORT ?? 4000);
-const publicDir = path.resolve(process.cwd(), "public");
+const publicDir = path.resolve(process.cwd(), process.env.PUBLIC_DIR?.trim() || "public");
 const uploadsDir = path.resolve(process.cwd(), process.env.UPLOADS_DIR?.trim() || "uploads");
 const adminSessionCookieName = normalizeCookieName(
   process.env.ADMIN_SESSION_COOKIE_NAME,
@@ -9243,7 +9244,7 @@ async function bootstrap() {
   app.get("/health", (_req, res) => {
     res.json({
       status: "ok",
-      service: "captyn-housing-api",
+      service: `${BRAND_SLUG}-api`,
       storage: repositoryContext.backend,
       timestamp: new Date().toISOString()
     });
@@ -9890,7 +9891,7 @@ async function bootstrap() {
           try {
             await smsNotificationService.send({
               to: challenge.phoneNumber,
-              message: `CAPTYN Housing verification code: ${challenge.code}. It expires in 10 minutes. Do not share this code.`,
+              message: `${BRAND_NAME} verification code: ${challenge.code}. It expires in 10 minutes. Do not share this code.`,
               tag: `resident-access-${Date.now()}`
             });
           } catch (error) {
@@ -12264,7 +12265,7 @@ async function bootstrap() {
         if (!targetUser) {
           if (phone && userAccountService) {
             const phoneDigits = phone.replace(/\D/g, "");
-            const caretakerEmail = `caretaker.${phoneDigits || "user"}.${randomUUID().slice(0, 8)}@caretaker.captyn.local`;
+            const caretakerEmail = `caretaker.${phoneDigits || "user"}.${randomUUID().slice(0, 8)}@caretaker.${INTERNAL_EMAIL_DOMAIN}`;
             const bootstrapPassword = `${randomUUID()}${randomUUID()}`;
 
             try {
@@ -16264,7 +16265,7 @@ async function bootstrap() {
       }
 
       if (!captynWifiIntegrationService.enabled) {
-        return res.status(503).json({ error: "CAPTYN Wi-Fi integration is not configured." });
+        return res.status(503).json({ error: "WiFi integration is not configured." });
       }
 
       const result = await captynWifiIntegrationService.listPlans(building.id);
@@ -16294,7 +16295,7 @@ async function bootstrap() {
       }
 
       if (!captynWifiIntegrationService.enabled) {
-        return res.status(503).json({ error: "CAPTYN Wi-Fi integration is not configured." });
+        return res.status(503).json({ error: "WiFi integration is not configured." });
       }
 
       const phone = typeof req.query.phone === "string" ? req.query.phone : undefined;
@@ -16326,7 +16327,7 @@ async function bootstrap() {
       }
 
       if (!captynWifiIntegrationService.enabled) {
-        return res.status(503).json({ error: "CAPTYN Wi-Fi integration is not configured." });
+        return res.status(503).json({ error: "WiFi integration is not configured." });
       }
 
       const result = await captynWifiIntegrationService.listSessions(building.id);
@@ -16350,7 +16351,7 @@ async function bootstrap() {
       }
 
       if (!captynWifiIntegrationService.enabled) {
-        return res.status(503).json({ error: "CAPTYN Wi-Fi integration is not configured." });
+        return res.status(503).json({ error: "WiFi integration is not configured." });
       }
 
       const entitlementId = req.params.entitlementId?.trim();
@@ -19309,7 +19310,7 @@ async function bootstrap() {
         }
 
         const filename = [
-          "captyn-housing",
+          BRAND_SLUG,
           normalizeBuildingId(building.id).toLowerCase(),
           data.billingMonth,
           "bulk-utility-audit.csv"
@@ -23759,7 +23760,7 @@ async function bootstrap() {
 
   const server = app.listen(port, () => {
     console.log(
-      `Captyn housing API running on port ${port} with ${repositoryContext.backend} storage`
+      `${BRAND_NAME} API running on port ${port} with ${repositoryContext.backend} storage`
     );
   });
 
@@ -23797,6 +23798,6 @@ async function bootstrap() {
 }
 
 void bootstrap().catch((error) => {
-  console.error("Failed to start Captyn housing API", error);
+  console.error(`Failed to start ${BRAND_NAME} API`, error);
   process.exit(1);
 });

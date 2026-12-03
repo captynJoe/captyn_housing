@@ -8,14 +8,17 @@
 //    cycles, so their hashes ignore other versioned-path strings)
 // 3. tags in HTML:                    src="/landlord.js?v=old"   -> src="/landlord.js?v=<hash>"
 //
-// Running it again on its own output changes nothing.
+// Running it again on its own output changes nothing. Pass a directory to stamp a
+// copy of public/ instead (scripts/build-brand.mjs does this).
 
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const publicDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../public");
+const publicDir = process.argv[2]
+  ? path.resolve(process.argv[2])
+  : path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../public");
 const IMPORT_RE = /(\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)(["'])(\.\/[^"'?]+\.js)(?:\?v=[^"']*)?\2/g;
 const VERSIONED_PATH_RE = /([`"'])(\/[A-Za-z0-9_./-]+\.(?:js|css))\?v=[^`"']*\1/g;
 const TAG_RE = /\b(src|href)=(["'])(\/[^"'?#]+\.(?:js|css))(?:\?v=[^"']*)?\2/g;

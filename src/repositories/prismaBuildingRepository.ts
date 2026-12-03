@@ -7,6 +7,7 @@ import type {
   VacancySnapshot
 } from "../domain/types.js";
 import type { BuildingRepository } from "./buildingRepository.js";
+import { formatBuildingId, parseBuildingIdSequence } from "../lib/brand.js";
 import type {
   CreateBuildingInput,
   BuildingMediaUpdateInput,
@@ -533,12 +534,10 @@ export class PrismaBuildingRepository implements BuildingRepository {
     });
 
     const maxIndex = rows.reduce((max, row) => {
-      const match = /^CAPTYN-BLDG-(\d{5})$/.exec(row.id);
-      if (!match) return max;
-      const current = Number(match[1]);
-      return Number.isFinite(current) ? Math.max(max, current) : max;
+      const current = parseBuildingIdSequence(row.id);
+      return current != null && Number.isFinite(current) ? Math.max(max, current) : max;
     }, 0);
 
-    return `CAPTYN-BLDG-${String(maxIndex + 1).padStart(5, "0")}`;
+    return formatBuildingId(maxIndex + 1);
   }
 }

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Building } from "../domain/types.js";
 import type { BuildingRepository } from "../repositories/buildingRepository.js";
+import { formatBuildingId } from "../lib/brand.js";
 import type {
   CreateBuildingInput,
   BuildingMediaUpdateInput,
@@ -208,7 +209,7 @@ export class MemoryStore implements BuildingRepository {
   }
 
   private createBuildingId(): string {
-    const id = `CAPTYN-BLDG-${String(this.buildingSequence).padStart(5, "0")}`;
+    const id = formatBuildingId(this.buildingSequence);
     this.buildingSequence += 1;
     return id;
   }

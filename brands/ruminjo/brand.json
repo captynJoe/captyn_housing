@@ -1,0 +1,24 @@
+{
+  "name": "Ruminjo",
+  "text": [
+    ["Payments made through CAPTYN GLOBAL appear automatically.", "M-PESA payments appear automatically."],
+    ["Failed to register Captyn Housing service worker", "Failed to register service worker"],
+    ["Captyn Housing Sign-In", "Ruminjo Sign-In"],
+    ["Captyn Housing Ops", "Landlord &amp; Staff"],
+    ["CAPTYN GLOBAL", "RUMINJO"],
+    ["Captyn Global", "Ruminjo"],
+    ["CAPTYN Wi-Fi", "WiFi"],
+    ["CAPTYN WiFi", "WiFi"],
+    ["Captyn Housing", "Ruminjo"],
+    ["CAPTYN Housing", "Ruminjo"],
+    ["Captyn Profile", "Ruminjo Profile"],
+    ["Captyn Recovery", "Ruminjo Recovery"],
+    ["Captyn House Account", "Ruminjo House Account"]
+  ],
+  "manifest": {
+    "name": "Ruminjo Resident",
+    "short_name": "Ruminjo",
+    "background_color": "#f6f8fb",
+    "theme_color": "#166c5f"
+  }
+}

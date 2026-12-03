@@ -789,3 +789,28 @@ test("a payment labelled with its own month pays what is owed first, and is held
   assert.equal(prepaid.applied, false);
   assert.equal(service.getRentDue(BUILDING_A, "MT-2")?.balanceKsh, 0);
 });
+
+test("a balance set outright keeps what it replaced, through save and load", () => {
+  const service = new RentLedgerService();
+  service.upsertRentDue(BUILDING_A, "1", {
+    monthlyRentKsh: 4_000,
+    balanceKsh: 8_000,
+    dueDate: "2099-12-01T00:00:00.000Z"
+  });
+  assert.equal(service.getRentDue(BUILDING_A, "1")?.balanceSets, undefined);
+  service.upsertRentDue(BUILDING_A, "1", {
+    monthlyRentKsh: 4_000,
+    balanceKsh: 2_000,
+    dueDate: "2099-12-01T00:00:00.000Z"
+  });
+  service.writeOffHouseBalance(BUILDING_A, "1");
+  const sets = service.getRentDue(BUILDING_A, "1")?.balanceSets ?? [];
+  assert.deepEqual(sets.map((item) => item.previousNetKsh), [8_000, 2_000]);
+
+  const saved = service.exportState();
+  assert.ok(saved.balanceSetsSince);
+  const reloaded = new RentLedgerService();
+  reloaded.importState(JSON.parse(JSON.stringify(saved)));
+  assert.equal(reloaded.getBalanceSetsSince(), saved.balanceSetsSince);
+  assert.deepEqual(reloaded.getRentDue(BUILDING_A, "1")?.balanceSets, sets);
+});

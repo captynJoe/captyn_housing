@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { rentMonthFigures } from "./rentMonth.js";
+import { rentMonthFigures, type RentBalanceSet } from "./rentMonth.js";
 import { rentSchedule, rentStage } from "./rentSchedule.js";
 import type {
   RentMpesaCallbackInput,
@@ -99,6 +99,8 @@ export interface RentDueRecord {
   updatedAt: string;
   payments: RentPaymentEvent[];
   latePenaltyCharges: RentLatePenaltyCharge[];
+  // Balances set outright, newest last (see rentMonthAtClose).
+  balanceSets?: RentBalanceSet[];
   reminderState: ReminderState;
 }
 
@@ -205,6 +207,27 @@ export interface WriteOffRentBalanceResult {
 export interface RentLedgerPersistedState {
   records: RentDueRecord[];
   pendingPayments: RentPaymentEvent[];
+  // When balanceSets started being kept. A balance set before this left no
+  // trace on the record.
+  balanceSetsSince?: string;
+}
+
+const MAX_BALANCE_SETS = 36;
+
+function pushBalanceSet(record: RentDueRecord, previous: RentDueRecord, at: string): void {
+  const previousNetKsh =
+    Math.max(0, Math.round(Number(previous.balanceKsh ?? 0))) -
+    Math.max(0, Math.round(Number(previous.creditKsh ?? 0)));
+  const netKsh =
+    Math.max(0, Math.round(Number(record.balanceKsh ?? 0))) -
+    Math.max(0, Math.round(Number(record.creditKsh ?? 0)));
+  if (previousNetKsh === netKsh && previous.dueDate === record.dueDate) {
+    return;
+  }
+  record.balanceSets = [
+    ...(previous.balanceSets ?? []),
+    { at, previousNetKsh, previousDueDate: previous.dueDate }
+  ].slice(-MAX_BALANCE_SETS);
 }
 
 type RentLedgerStateChangeHandler = (
@@ -370,6 +393,11 @@ export class RentLedgerService {
   private stateChangeHandler?: RentLedgerStateChangeHandler;
   private billingHoldPredicate?: RentBillingHoldPredicate;
   private latePenaltyPolicyResolver?: RentLatePenaltyPolicyResolver;
+  private balanceSetsSince = nowIso();
+
+  getBalanceSetsSince(): string {
+    return this.balanceSetsSince;
+  }
 
   setStateChangeHandler(handler?: RentLedgerStateChangeHandler): void {
     this.stateChangeHandler = handler;
@@ -388,6 +416,7 @@ export class RentLedgerService {
       ...record,
       payments: [...record.payments],
       latePenaltyCharges: [...(record.latePenaltyCharges ?? [])],
+      balanceSets: record.balanceSets ? [...record.balanceSets] : undefined,
       reminderState: { ...record.reminderState }
     }));
 
@@ -397,7 +426,8 @@ export class RentLedgerService {
 
     return {
       records,
-      pendingPayments
+      pendingPayments,
+      balanceSetsSince: this.balanceSetsSince
     };
   }
 
@@ -405,9 +435,14 @@ export class RentLedgerService {
     this.records.clear();
     this.pendingPayments.clear();
     this.paymentReferenceIndex.clear();
+    this.balanceSetsSince = nowIso();
 
     if (!state) {
       return;
+    }
+
+    if (typeof state.balanceSetsSince === "string" && !Number.isNaN(Date.parse(state.balanceSetsSince))) {
+      this.balanceSetsSince = state.balanceSetsSince;
     }
 
     if (Array.isArray(state.records)) {
@@ -462,6 +497,15 @@ export class RentLedgerService {
                   note: typeof charge.note === "string" ? charge.note : undefined
                 }))
             : [],
+          balanceSets: Array.isArray(record.balanceSets)
+            ? record.balanceSets
+                .filter((item) => item && typeof item.at === "string" && typeof item.previousDueDate === "string")
+                .map((item) => ({
+                  at: item.at,
+                  previousNetKsh: Math.round(Number(item.previousNetKsh) || 0),
+                  previousDueDate: item.previousDueDate
+                }))
+            : undefined,
           reminderState: {
             d3CycleKey: record.reminderState?.d3CycleKey,
             d1CycleKey: record.reminderState?.d1CycleKey,
@@ -572,8 +616,12 @@ export class RentLedgerService {
       payments,
       latePenaltyCharges:
         existing?.latePenaltyCharges.map((charge) => ({ ...charge })) ?? [],
+      balanceSets: existing?.balanceSets ? [...existing.balanceSets] : undefined,
       reminderState
     };
+    if (existing) {
+      pushBalanceSet(record, existing, record.updatedAt);
+    }
 
     this.records.set(key, record);
     if (legacyKey && this.records.has(legacyKey)) {
@@ -1016,9 +1064,11 @@ export class RentLedgerService {
     const advanced = this.refreshRecordForBilling(record);
     const previousBalanceKsh = Math.max(0, Math.round(Number(record.balanceKsh ?? 0)));
     if (previousBalanceKsh > 0) {
+      const previous = { ...record };
       record.balanceKsh = 0;
       record.note = note;
       record.updatedAt = nowIso();
+      pushBalanceSet(record, previous, record.updatedAt);
     }
 
     if (advanced || previousBalanceKsh > 0) {
@@ -1638,6 +1688,7 @@ export class RentLedgerService {
       updatedAt: record.updatedAt,
       payments: [...record.payments],
       latePenaltyCharges: [...(record.latePenaltyCharges ?? [])],
+      balanceSets: record.balanceSets ? [...record.balanceSets] : undefined,
       // Overdue after the end of day 5 of the cycle, or when an older month
       // is still owed (see rentSchedule.ts).
       status:

@@ -96,3 +96,26 @@ test("agent check: houses paid to the agent but missing from its report", async 
   assert.equal(result.notReportedKsh, 5_835);
   assert.equal(agentCheckShortfalls(null).houses.length, 0);
 });
+
+test("past month: the month-end ledger decides who paid, and shows arrears", () => {
+  const houses = buildReportHouses({
+    month: "2026-11",
+    isCurrentMonth: false,
+    payments: [
+      { houseNumber: "1", type: "Rent", amountKsh: 4_000 },
+      { houseNumber: "2", type: "Rent", amountKsh: 4_000 }
+    ],
+    houses: [
+      { ...base, houseNumber: "1", monthAtClose: { rentKsh: 4_000, dueKsh: 4_000, penaltyDueKsh: 0, earlierDueKsh: 2_000 } },
+      { ...base, houseNumber: "2" }
+    ]
+  });
+  const [one, two] = houses;
+  assert.equal(one.status, "not_paid");
+  assert.equal(one.rentShortKsh, 4_000);
+  assert.equal(one.earlierDueKsh, 2_000);
+  assert.equal(one.rentReceivedKsh, 4_000);
+  assert.equal(one.closeUnknown, undefined);
+  assert.equal(two.status, "paid");
+  assert.equal(two.closeUnknown, true);
+});

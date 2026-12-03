@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { rentMonthFigures } from "../src/services/rentMonth.js";
+import { rentMonthAtClose, rentMonthFigures } from "../src/services/rentMonth.js";
 
 const NOV = "2026-11";
 const billed = () => true;
@@ -148,4 +148,61 @@ test("sheet entry round-trips: paid this month and owed before give back the sam
     }),
     0
   );
+});
+
+// KSh 4,000 a month, due on the 1st. October went unpaid; 4,000 paid on
+// 10 November cleared October, so November is still owed. December's rent
+// rolled on 24 November. Today (3 December) the balance is 8,000.
+const lateHouse = {
+  monthlyRentKsh: 4_000,
+  balanceKsh: 8_000,
+  cycleDueDate: "2026-12-01T00:00:00.000Z",
+  isBilled: () => true,
+  payments: [{ paidAt: "2026-11-10T09:00:00.000Z", amountKsh: 4_000 }]
+};
+
+test("month at close: a payment in the month clears older arrears first", () => {
+  const nov = rentMonthAtClose({ ...lateHouse, month: NOV });
+  assert.equal(nov.rentKsh, 4_000);
+  assert.equal(nov.dueKsh, 4_000);
+  assert.equal(nov.earlierDueKsh, 0);
+
+  const oct = rentMonthAtClose({ ...lateHouse, month: "2026-10" });
+  assert.equal(oct.dueKsh, 4_000);
+  assert.equal(oct.earlierDueKsh, 0);
+});
+
+test("month at close: payments, late fees and rent after the month are taken back", () => {
+  const nov = rentMonthAtClose({
+    ...lateHouse,
+    month: NOV,
+    balanceKsh: 4_500,
+    cycleDueDate: "2027-01-01T00:00:00.000Z",
+    latePenaltyCharges: [{ billingMonth: "2026-12", amountKsh: 500, appliedAt: "2026-12-12T00:00:00.000Z" }],
+    payments: [
+      { paidAt: "2026-11-10T09:00:00.000Z", amountKsh: 4_000 },
+      { paidAt: "2026-12-20T09:00:00.000Z", amountKsh: 8_000 }
+    ]
+  });
+  // 4,500 + 8,000 paid - 500 fee - 4,000 January rent = 8,000 at 30 Nov.
+  assert.equal(nov.dueKsh, 4_000);
+  assert.equal(nov.earlierDueKsh, 0);
+});
+
+test("month at close: a balance set after the month works back from what it replaced", () => {
+  const nov = rentMonthAtClose({
+    ...lateHouse,
+    month: NOV,
+    balanceKsh: 0,
+    balanceSets: [{ at: "2026-12-02T08:00:00.000Z", previousNetKsh: 8_000, previousDueDate: "2026-12-01T00:00:00.000Z" }]
+  });
+  assert.equal(nov.dueKsh, 4_000);
+  const earlier = rentMonthAtClose({
+    ...lateHouse,
+    month: NOV,
+    balanceKsh: 12_000,
+    balanceSets: [{ at: "2026-11-20T08:00:00.000Z", previousNetKsh: 0, previousDueDate: "2026-11-01T00:00:00.000Z" }]
+  });
+  assert.equal(earlier.dueKsh, 4_000);
+  assert.equal(earlier.earlierDueKsh, 4_000);
 });

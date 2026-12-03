@@ -141,3 +141,78 @@ export function balanceForRentMonth(input: {
     laterChargesKsh
   );
 }
+
+// A balance the ledger set outright (a correction, a tenant sheet, a write-off)
+// instead of moving it by a charge or a payment. Kept so a past month can be
+// worked back to past it.
+export interface RentBalanceSet {
+  at: string;
+  previousNetKsh: number;
+  previousDueDate: string;
+}
+
+export interface RentMonthAtCloseInput {
+  month: string;
+  monthlyRentKsh: number;
+  balanceKsh: number;
+  creditKsh?: number;
+  // Due date of the ledger's current cycle.
+  cycleDueDate: string;
+  isBilled: (month: string) => boolean;
+  latePenaltyCharges?: Array<{ billingMonth: string; amountKsh: number; appliedAt: string }>;
+  payments?: Array<{ paidAt: string; amountKsh: number; rentAmountKsh?: number }>;
+  balanceSets?: RentBalanceSet[];
+}
+
+// A past month's rent figures as they stood when the month ended. Starts from
+// the balance today (or from just before the first balance set after the
+// month) and takes back every payment, late fee and rent charge after the
+// month, then splits that balance like rentMonthFigures. Rent rolls into the
+// next cycle a week before it is due, so the next month's rent can already
+// be on the balance at the month's end.
+export function rentMonthAtClose(input: RentMonthAtCloseInput): RentMonthFigures {
+  const [year, monthIndex] = input.month.split("-").map(Number);
+  const closeAt = Date.UTC(year, monthIndex, 1);
+  const time = (value: string) => {
+    const parsed = Date.parse(value);
+    return Number.isNaN(parsed) ? Number.POSITIVE_INFINITY : parsed;
+  };
+
+  const firstSet = (input.balanceSets ?? [])
+    .filter((item) => time(item.at) >= closeAt)
+    .sort((a, b) => time(a.at) - time(b.at))[0];
+  const untilAt = firstSet ? time(firstSet.at) : Number.POSITIVE_INFINITY;
+  let netKsh = firstSet
+    ? Math.round(Number(firstSet.previousNetKsh) || 0)
+    : money(input.balanceKsh) - money(input.creditKsh);
+  let dueDate = firstSet ? firstSet.previousDueDate : input.cycleDueDate;
+  const afterClose = (value: string) => {
+    const at = time(value);
+    return at >= closeAt && at < untilAt;
+  };
+
+  for (const payment of input.payments ?? []) {
+    if (afterClose(payment.paidAt)) netKsh += money(payment.rentAmountKsh ?? payment.amountKsh);
+  }
+  const penalties = input.latePenaltyCharges ?? [];
+  for (const charge of penalties) {
+    if (afterClose(charge.appliedAt)) netKsh -= money(charge.amountKsh);
+  }
+  const rollsAt = (due: string) => time(due) - 7 * 24 * 60 * 60 * 1000;
+  for (let guard = 0; guard < 120 && rollsAt(dueDate) >= closeAt; guard += 1) {
+    if (input.isBilled(dueDate.slice(0, 7))) netKsh -= money(input.monthlyRentKsh);
+    dueDate = shiftDueDate(dueDate, -1);
+  }
+
+  return rentMonthFigures({
+    month: input.month,
+    monthlyRentKsh: input.monthlyRentKsh,
+    balanceKsh: Math.max(0, netKsh),
+    cycleMonth: dueDate.slice(0, 7),
+    cycleDueDate: dueDate,
+    now: new Date(closeAt - 1),
+    isBilled: input.isBilled,
+    latePenaltyCharges: penalties.filter((charge) => time(charge.appliedAt) < closeAt),
+    payments: input.payments
+  });
+}

@@ -29,6 +29,10 @@ export interface ReportHouseSource {
   currentRentDueKsh?: number;
   // Rent owed from months before this one (current month only).
   rentEarlierDueKsh?: number;
+  // Past month: the ledger as it stood when the month ended (rentMonthAtClose).
+  // Missing when a balance was set after the month without a record of what
+  // it was before, so the month can't be worked back to.
+  monthAtClose?: { rentKsh: number; dueKsh: number; penaltyDueKsh: number; earlierDueKsh: number };
   rentBalanceKsh?: number;
   depositRequiredKsh?: number;
   depositPaidKsh?: number;
@@ -48,8 +52,12 @@ export interface ReportHouse {
   dueDate?: string;
   stage?: ReportRentStage;
   notBilledReason?: string;
-  // Rent owed from earlier months (current month only; 0 otherwise).
+  // Rent owed from earlier months: today for the current month, at the
+  // month's end for a past one.
   earlierDueKsh: number;
+  // Past month only: the month-end ledger wasn't available, so rent paid
+  // falls back to rent received during the month and arrears aren't known.
+  closeUnknown?: boolean;
   depositNeededKsh: number;
   depositPaidKsh: number;
   // Everything received from the house during the month.
@@ -84,7 +92,8 @@ export function buildReportHouses(input: {
       const got = received.get(house.houseNumber.trim().toUpperCase()) ?? { rent: 0, utilities: 0, deposit: 0 };
       const occupied = Boolean(house.hasActiveResident);
       const charged = occupied && house.rentEnabled !== false && house.rentBilled !== false;
-      const rentKsh = charged ? money(house.monthlyRentKsh) : 0;
+      const closed = input.isCurrentMonth ? undefined : house.monthAtClose;
+      const rentKsh = charged ? money(closed ? closed.rentKsh : house.monthlyRentKsh) : 0;
 
       let rentPaidKsh: number;
       let rentShortKsh: number;
@@ -93,6 +102,11 @@ export function buildReportHouses(input: {
         rentShortKsh = 0;
       } else if (input.isCurrentMonth) {
         rentShortKsh = Math.min(rentKsh, money(house.currentRentDueKsh));
+        rentPaidKsh = rentKsh - rentShortKsh;
+      } else if (closed) {
+        // Payments clear the oldest money first, so rent received during the
+        // month may have gone to earlier arrears instead of this month's rent.
+        rentShortKsh = Math.min(rentKsh, money(closed.dueKsh) + money(closed.penaltyDueKsh));
         rentPaidKsh = rentKsh - rentShortKsh;
       } else {
         rentPaidKsh = Math.min(rentKsh, got.rent);
@@ -131,7 +145,12 @@ export function buildReportHouses(input: {
         dueDate,
         stage: rentShortKsh > 0 ? (input.isCurrentMonth ? stage : "late") : undefined,
         notBilledReason: occupied && rentKsh <= 0 ? house.notBilledReason || undefined : undefined,
-        earlierDueKsh: occupied && input.isCurrentMonth ? money(house.rentEarlierDueKsh) : 0,
+        earlierDueKsh: !occupied
+          ? 0
+          : input.isCurrentMonth
+            ? money(house.rentEarlierDueKsh)
+            : money(closed?.earlierDueKsh),
+        closeUnknown: occupied && !input.isCurrentMonth && !closed ? true : undefined,
         depositNeededKsh: occupied && Number.isFinite(depositRequired) ? money(depositRequired) : 0,
         depositPaidKsh: occupied ? money(house.depositPaidKsh) : 0,
         totalReceivedKsh: got.rent + got.utilities + got.deposit,

@@ -1,0 +1,135 @@
+# Ruminjo (ruminjo.org) on VPS2: this app's code under the Ruminjo brand, with
+# its own database, uploads and runtime files.
+#
+# The API runs the code VPS2's CAPTYN Housing container already built
+# (../../dist), from the same checkout mounted read-only, so one build serves
+# both and Ruminjo can never write into CAPTYN's files. scripts/deploy-vps2.sh
+# restarts this container after it rebuilds dist/.
+#
+#   cd ~/captyn-housing/deploy/ruminjo
+#   docker compose -p ruminjo --env-file ~/landlord-housing/.env -f docker-compose.vps2.yml up -d
+#
+# Secrets come from EstateDesk's existing env file (ESTATEDESK_* names), plus
+# RUMINJO_DB_PASSWORD for the new database. See README.md for the cutover.
+
+x-default-logging: &default-logging
+  driver: "json-file"
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  ruminjo_db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ruminjo
+      POSTGRES_USER: ruminjo
+      POSTGRES_PASSWORD: ${RUMINJO_DB_PASSWORD:?RUMINJO_DB_PASSWORD must be set}
+    volumes:
+      - ruminjo_postgres_data:/var/lib/postgresql/data
+    restart: unless-stopped
+    cpus: 0.35
+    mem_limit: 320m
+    mem_reservation: 160m
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ruminjo -d ruminjo"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    networks:
+      - ruminjo_network
+
+  ruminjo_api:
+    image: node:22-alpine
+    working_dir: /app
+    dns:
+      - ${DOCKER_DNS_1:-1.1.1.1}
+      - ${DOCKER_DNS_2:-8.8.8.8}
+    environment:
+      NODE_ENV: production
+      HOME: /tmp
+      PORT: 4100
+      BASE_URL: ${ESTATEDESK_BASE_URL:?ESTATEDESK_BASE_URL must be set}
+      CORS_ORIGIN: ${ESTATEDESK_CORS_ORIGIN:?ESTATEDESK_CORS_ORIGIN must be set}
+      DATABASE_URL: postgresql://ruminjo:${RUMINJO_DB_PASSWORD:?RUMINJO_DB_PASSWORD must be set}@ruminjo_db:5432/ruminjo?schema=public
+      ALLOW_MEMORY_FALLBACK_ON_DB_ERROR: "false"
+      EXPOSE_DEV_OTP: "false"
+      # Brand
+      HOUSING_BRAND_NAME: Ruminjo
+      HOUSING_BRAND_SLUG: ruminjo
+      HOUSING_BUILDING_ID_PREFIX: RUMINJO-BLDG
+      HOUSING_INTERNAL_EMAIL_DOMAIN: ruminjo.local
+      USER_SESSION_COOKIE_NAME: ruminjo_user_session
+      ADMIN_SESSION_COOKIE_NAME: ruminjo_admin_session
+      HOUSING_COOKIE_SECURE: ${ESTATEDESK_COOKIE_SECURE:-true}
+      HOUSING_COOKIE_DOMAIN: ${ESTATEDESK_COOKIE_DOMAIN:-}
+      # Pages are served by the VPS6 edge; the API never serves CAPTYN's public/.
+      PUBLIC_DIR: /var/lib/ruminjo/no-pages
+      UPLOADS_DIR: /var/lib/ruminjo/uploads
+      # Payments and SMS: Ruminjo's own accounts. No CAPTYN Wallet or WiFi link.
+      MPESA_RENT_CALLBACK_TOKEN: ${ESTATEDESK_MPESA_RENT_CALLBACK_TOKEN:?ESTATEDESK_MPESA_RENT_CALLBACK_TOKEN must be set}
+      MPESA_STK_ENABLED: ${ESTATEDESK_MPESA_STK_ENABLED:-false}
+      MPESA_ENVIRONMENT: ${ESTATEDESK_MPESA_ENVIRONMENT:-sandbox}
+      MPESA_BASE_URL: ${ESTATEDESK_MPESA_BASE_URL:-https://sandbox.safaricom.co.ke}
+      MPESA_CONSUMER_KEY: ${ESTATEDESK_MPESA_CONSUMER_KEY:-}
+      MPESA_CONSUMER_SECRET: ${ESTATEDESK_MPESA_CONSUMER_SECRET:-}
+      MPESA_BUSINESS_SHORT_CODE: ${ESTATEDESK_MPESA_BUSINESS_SHORT_CODE:-}
+      MPESA_PARTY_B: ${ESTATEDESK_MPESA_PARTY_B:-}
+      MPESA_PASSKEY: ${ESTATEDESK_MPESA_PASSKEY:-}
+      MPESA_CALLBACK_URL: ${ESTATEDESK_MPESA_CALLBACK_URL:-}
+      MPESA_STK_TRANSACTION_TYPE: ${ESTATEDESK_MPESA_STK_TRANSACTION_TYPE:-CustomerPayBillOnline}
+      MPESA_HTTP_TIMEOUT_MS: ${ESTATEDESK_MPESA_HTTP_TIMEOUT_MS:-12000}
+      MPESA_DEBUG_LOGS: ${ESTATEDESK_MPESA_DEBUG_LOGS:-false}
+      MPESA_PAYMENT_PROFILES_JSON: ${ESTATEDESK_MPESA_PAYMENT_PROFILES_JSON:-}
+      AFRICASTALKING_API_KEY: ${ESTATEDESK_AFRICASTALKING_API_KEY:-}
+      AFRICASTALKING_USERNAME: ${ESTATEDESK_AFRICASTALKING_USERNAME:-}
+      AFRICASTALKING_SENDER_ID: ${ESTATEDESK_AFRICASTALKING_SENDER_ID:-}
+      LANDLORD_USERNAME: ${ESTATEDESK_RECOVERY_LANDLORD_USERNAME:-mashbuildings}
+      LANDLORD_PASSWORD: ${ESTATEDESK_RECOVERY_LANDLORD_PASSWORD:?ESTATEDESK_RECOVERY_LANDLORD_PASSWORD must be set}
+      ADMIN_USERNAME: ${ESTATEDESK_RECOVERY_ADMIN_USERNAME:-opsadmin}
+      ADMIN_PASSWORD: ${ESTATEDESK_RECOVERY_ADMIN_PASSWORD:?ESTATEDESK_RECOVERY_ADMIN_PASSWORD must be set}
+      ROOT_ADMIN_USERNAME: ${ESTATEDESK_RECOVERY_ROOT_USERNAME:-rootops}
+      ROOT_ADMIN_PASSWORD: ${ESTATEDESK_RECOVERY_ROOT_PASSWORD:?ESTATEDESK_RECOVERY_ROOT_PASSWORD must be set}
+      NOTIFICATION_SWEEP_TOKEN: ${ESTATEDESK_NOTIFICATION_SWEEP_TOKEN:-}
+      PUSH_VAPID_PUBLIC_KEY: ${ESTATEDESK_PUSH_VAPID_PUBLIC_KEY:-}
+      PUSH_VAPID_PRIVATE_KEY: ${ESTATEDESK_PUSH_VAPID_PRIVATE_KEY:-}
+      PUSH_VAPID_SUBJECT: ${ESTATEDESK_PUSH_VAPID_SUBJECT:-mailto:support@ruminjo.org}
+      GOOGLE_CLIENT_ID: ${ESTATEDESK_GOOGLE_CLIENT_ID:-}
+    volumes:
+      - ../..:/app:ro
+      - ruminjo_runtime:/app/data
+      - ruminjo_uploads:/var/lib/ruminjo/uploads
+    depends_on:
+      ruminjo_db:
+        condition: service_healthy
+    restart: unless-stopped
+    cpus: 0.60
+    mem_limit: 640m
+    mem_reservation: 320m
+    logging: *default-logging
+    ports:
+      - "${ESTATEDESK_PRIVATE_BIND_IP:?ESTATEDESK_PRIVATE_BIND_IP must be set}:4111:4100"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -T 3 --spider http://localhost:4100/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    networks:
+      - ruminjo_network
+    command:
+      [
+        "sh",
+        "-c",
+        "until [ -f dist/server.js ]; do echo 'waiting for the CAPTYN Housing build'; sleep 10; done && node_modules/.bin/prisma migrate deploy && exec node dist/server.js"
+      ]
+
+volumes:
+  ruminjo_postgres_data:
+  ruminjo_runtime:
+  ruminjo_uploads:
+
+networks:
+  ruminjo_network:
+    driver: bridge

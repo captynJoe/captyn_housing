@@ -13,7 +13,8 @@
 #
 # Usage: scripts/deploy-vps2.sh
 # Env overrides: VPS2_SSH_TARGET, VPS2_HOUSING_PATH, VPS2_HOUSING_CONTAINER,
-#                HOUSING_HEALTH_URL, NODE_BIN, NODE_RUNTIME_IMAGE, DOCKER_BIN
+#                HOUSING_HEALTH_URL, NODE_BIN, NODE_RUNTIME_IMAGE, DOCKER_BIN,
+#                BRAND_API_CONTAINERS (other brands restarted after a deploy)
 
 set -euo pipefail
 
@@ -24,6 +25,7 @@ HOUSING_HEALTH_URL="${HOUSING_HEALTH_URL:-http://10.8.0.1:4100/health}"
 NODE_BIN="${NODE_BIN:-node}"
 NODE_RUNTIME_IMAGE="${NODE_RUNTIME_IMAGE:-node:22}"
 DOCKER_BIN="${DOCKER_BIN:-docker}"
+BRAND_API_CONTAINERS="${BRAND_API_CONTAINERS:-ruminjo-ruminjo_api-1}"
 
 cd "$(dirname "$0")/.."
 
@@ -112,6 +114,24 @@ docker exec "$container" sh -c 'npm run prisma:generate >/dev/null && npm run bu
 docker exec "$container" chown -R "$(stat -c %u:%g package.json)" /app/public
 REMOTE
 
+# Other brands (deploy/<brand>) run the dist/ just built from the same checkout,
+# so they restart onto it once CAPTYN Housing is healthy.
+restart_other_brands() {
+  for container in $BRAND_API_CONTAINERS; do
+    if ssh -o BatchMode=yes "$VPS2_SSH_TARGET" "docker inspect $container >/dev/null 2>&1"; then
+      ssh -o BatchMode=yes "$VPS2_SSH_TARGET" "docker restart $container" >/dev/null
+      for _ in $(seq 1 30); do
+        if ssh -o BatchMode=yes "$VPS2_SSH_TARGET" "docker exec $container wget -qO- -T 3 http://localhost:4100/health" >/dev/null 2>&1; then
+          echo "Restarted $container"
+          continue 2
+        fi
+        sleep 5
+      done
+      echo "warning: $container did not become healthy; check: ssh $VPS2_SSH_TARGET docker logs --tail 80 $container"
+    fi
+  done
+}
+
 step "Restarting the API"
 ssh -o BatchMode=yes "$VPS2_SSH_TARGET" "docker restart $VPS2_HOUSING_CONTAINER" >/dev/null
 
@@ -122,6 +142,7 @@ for _ in $(seq 1 60); do
       "cd '$VPS2_HOUSING_PATH' && docker exec $VPS2_HOUSING_CONTAINER chown -R \$(stat -c %u:%g package.json) /app/public" \
       || echo "warning: could not reset ownership of public/ on VPS2"
     step "Healthy: $(curl -fsS -m 5 "$HOUSING_HEALTH_URL")"
+    restart_other_brands
     exit 0
   fi
   sleep 5

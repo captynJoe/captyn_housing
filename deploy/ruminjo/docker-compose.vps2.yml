@@ -47,6 +47,7 @@ services:
     environment:
       NODE_ENV: production
       HOME: /tmp
+      NODE_OPTIONS: --max-old-space-size=1280
       PORT: 4100
       # Not EstateDesk's values: those name estatedesk.captyn.shop.
       BASE_URL: https://ruminjo.org
@@ -104,7 +105,8 @@ services:
         condition: service_healthy
     restart: unless-stopped
     cpus: 0.60
-    mem_limit: 640m
+    # Compiling server.ts on start needs ~1 GB of heap; running needs ~250 MB.
+    mem_limit: 1536m
     mem_reservation: 320m
     logging: *default-logging
     ports:

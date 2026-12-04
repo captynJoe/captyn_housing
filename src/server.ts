@@ -1472,10 +1472,16 @@ async function bootstrap() {
   app.set("trust proxy", 1);
   app.set("etag", false);
 
-  const adminToken = process.env.WIFI_ADMIN_TOKEN ?? "dev-admin-token";
-  if (!process.env.WIFI_ADMIN_TOKEN) {
+  // Admin sign-in by token. Without WIFI_ADMIN_TOKEN it is off in production:
+  // a default token would be a known admin password on a public endpoint.
+  const adminToken =
+    process.env.WIFI_ADMIN_TOKEN?.trim() ||
+    (process.env.NODE_ENV === "production" ? "" : "dev-admin-token");
+  if (!process.env.WIFI_ADMIN_TOKEN?.trim()) {
     console.warn(
-      "WIFI_ADMIN_TOKEN is not set. Using dev default token. Set this in production."
+      process.env.NODE_ENV === "production"
+        ? "WIFI_ADMIN_TOKEN is not set. Admin sign-in by token is off."
+        : "WIFI_ADMIN_TOKEN is not set. Using the dev token (not in production)."
     );
   }
 

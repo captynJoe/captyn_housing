@@ -134,3 +134,10 @@ test("updating admin credentials revokes existing admin sessions but keeps root 
   assert.equal(service.getSession(admin?.token), null);
   assert.equal(service.getSession(root?.token)?.role, "root_admin");
 });
+
+test("no admin session by token when no admin token is configured", () => {
+  const service = new AdminAuthService({ adminToken: "" });
+
+  assert.equal(service.login({ accessToken: "dev-admin-token" }), null);
+  assert.equal(service.login({ accessToken: "" }), null);
+});

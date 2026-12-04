@@ -149,7 +149,7 @@ export class AdminAuthService {
     if (accessToken) {
       if (this.rootAdminToken && accessToken === this.rootAdminToken) {
         role = "root_admin";
-      } else if (accessToken === this.adminToken) {
+      } else if (this.adminToken && accessToken === this.adminToken) {
         role = "admin";
       } else if (this.landlordToken && accessToken === this.landlordToken) {
         role = "landlord";

@@ -9,7 +9,7 @@ The code is shared; nothing else is.
 |---|---|---|
 | Pages | `public/` | `dist-brands/ruminjo/public` (`npm run build:brand ruminjo`) |
 | Look and wording | default | `brands/ruminjo/` |
-| API | `captyn_vps2-housing_api-1`, port 4100 | `ruminjo-ruminjo_api-1`, port 4111 |
+| API | `captyn_vps2-housing_api-1`, port 4100 | `ruminjo-ruminjo_api-1`, port 4110 (4111 before the switch) |
 | Database | `housing_db` | `ruminjo_db` |
 | Front end served by | VPS6 `edge-housing_web` | VPS6 `edge-landlord_housing_web` |
 
@@ -60,17 +60,21 @@ going back is only a matter of changing the upstream back.
    ```
    Start `ruminjo_api` again and sign in on http://10.8.0.1:4111 checks:
    both buildings, 76 houses, 8 tenants, leases open.
-6. **Switch ruminjo.org** (VPS6, byg-global `.env`):
-   ```
-   ESTATEDESK_PUBLIC_DIR=/home/joe/captyn-housing/dist-brands/ruminjo/public
-   ESTATEDESK_WEB_CONF=/home/joe/captyn-housing/deploy/ruminjo/web.conf
-   ESTATEDESK_API_UPSTREAM=http://10.8.0.1:4111
-   ```
-   Recreate `landlord_housing_web` and the edge nginx. Check ruminjo.org signs
-   in, and view-source shows no "captyn".
+6. **Switch ruminjo.org.** The main edge nginx is not touched: its upstream
+   stays `10.8.0.1:4110`, and Ruminjo takes that port over.
+   - VPS2: stop EstateDesk's API (`docker stop landlord-housing-landlord_housing_api-1`),
+     add `RUMINJO_API_PORT=4110` to `~/landlord-housing/.env`, and re-run the
+     `up -d` from step 3.
+   - VPS6 (byg-global `.env`), then recreate only the page server
+     (`docker compose ... up -d --no-deps landlord_housing_web`):
+     ```
+     ESTATEDESK_PUBLIC_DIR=/home/joe/captyn-housing/dist-brands/ruminjo/public
+     ESTATEDESK_WEB_CONF=/home/joe/captyn-housing/deploy/ruminjo/web.conf
+     ```
+   Check ruminjo.org signs in, and view-source shows no "captyn".
 7. **Afterwards.** Leave EstateDesk stopped but keep its database and uploads
    volumes for a month, then remove them. Everyone signs in again once
    (sessions are not carried over; cookies are now `ruminjo_*`).
 
-**Going back** before EstateDesk is removed: restore the three settings in step
-6 and start EstateDesk's containers.
+**Going back** before EstateDesk is removed: remove `RUMINJO_API_PORT` and
+re-run step 3, start EstateDesk's API, and restore the two VPS6 settings.

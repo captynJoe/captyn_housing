@@ -109,7 +109,9 @@ services:
     mem_reservation: 320m
     logging: *default-logging
     ports:
-      - "${ESTATEDESK_PRIVATE_BIND_IP:?ESTATEDESK_PRIVATE_BIND_IP must be set}:4111:4100"
+      # 4111 while EstateDesk still holds 4110; set RUMINJO_API_PORT=4110 at the
+      # switch so the edge's existing upstream (10.8.0.1:4110) reaches Ruminjo.
+      - "${ESTATEDESK_PRIVATE_BIND_IP:?ESTATEDESK_PRIVATE_BIND_IP must be set}:${RUMINJO_API_PORT:-4111}:4100"
     healthcheck:
       test: ["CMD-SHELL", "wget -q -T 3 --spider http://localhost:4100/health || exit 1"]
       interval: 30s

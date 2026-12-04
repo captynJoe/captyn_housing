@@ -1,12 +1,10 @@
 # Ruminjo (ruminjo.org) on VPS2: this app's code under the Ruminjo brand, with
 # its own database, uploads and runtime files.
 #
-# The API runs the code VPS2's CAPTYN Housing container already built
-# (../../dist), from the same checkout mounted read-only, so one build serves
-# both and Ruminjo can never write into CAPTYN's files. scripts/deploy-vps2.sh
-# restarts this container after it rebuilds dist/.
+# It runs from its own checkout of this repo (~/ruminjo-housing on VPS2) and
+# builds there, so CAPTYN Housing deploys and restarts never touch it.
 #
-#   cd ~/captyn-housing/deploy/ruminjo
+#   cd ~/ruminjo-housing/deploy/ruminjo
 #   docker compose -p ruminjo --env-file ~/landlord-housing/.env -f docker-compose.vps2.yml up -d
 #
 # Secrets come from EstateDesk's existing env file (ESTATEDESK_* names), plus
@@ -97,7 +95,7 @@ services:
       PUSH_VAPID_SUBJECT: ${ESTATEDESK_PUSH_VAPID_SUBJECT:-mailto:support@ruminjo.org}
       GOOGLE_CLIENT_ID: ${ESTATEDESK_GOOGLE_CLIENT_ID:-}
     volumes:
-      - ../..:/app:ro
+      - ../..:/app
       - ruminjo_runtime:/app/data
       - ruminjo_uploads:/var/lib/ruminjo/uploads
     depends_on:
@@ -109,9 +107,8 @@ services:
     mem_reservation: 320m
     logging: *default-logging
     ports:
-      # 4111 while EstateDesk still holds 4110; set RUMINJO_API_PORT=4110 at the
-      # switch so the edge's existing upstream (10.8.0.1:4110) reaches Ruminjo.
-      - "${ESTATEDESK_PRIVATE_BIND_IP:?ESTATEDESK_PRIVATE_BIND_IP must be set}:${RUMINJO_API_PORT:-4111}:4100"
+      # The edge reaches ruminjo.org's API at 10.8.0.1:4110 (EstateDesk's old port).
+      - "${ESTATEDESK_PRIVATE_BIND_IP:?ESTATEDESK_PRIVATE_BIND_IP must be set}:4110:4100"
     healthcheck:
       test: ["CMD-SHELL", "wget -q -T 3 --spider http://localhost:4100/health || exit 1"]
       interval: 30s
@@ -124,7 +121,7 @@ services:
       [
         "sh",
         "-c",
-        "until [ -f dist/server.js ]; do echo 'waiting for the CAPTYN Housing build'; sleep 10; done && node_modules/.bin/prisma migrate deploy && exec node dist/server.js"
+        "if [ ! -x node_modules/.bin/tsx ] || [ ! -x node_modules/.bin/tsc ] || [ ! -d node_modules/@prisma/client ]; then npm ci --include=dev; fi && npm run prisma:generate && npm run prisma:deploy && npm run build && exec npm run start"
       ]
 
 volumes:

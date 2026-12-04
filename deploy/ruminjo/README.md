@@ -32,10 +32,10 @@ Separate from CAPTYN Housing deploys, whenever Ruminjo should get a release:
 EstateDesk (`~/landlord-housing`) is switched off rather than run alongside.
 
 1. VPS2: `git clone` this repo to `~/ruminjo-housing`; add `RUMINJO_DB_PASSWORD`
-   to `~/landlord-housing/.env` (the rest of the secrets are reused from it).
+   to `~/landlord-housing/.env.vps2` (the rest of the secrets are reused from it).
 2. Stop EstateDesk's API (its database stays up for the import), then start
    Ruminjo from `deploy/ruminjo`:
-   `docker compose -p ruminjo --env-file ~/landlord-housing/.env -f docker-compose.vps2.yml up -d`
+   `docker compose -p ruminjo --env-file ~/landlord-housing/.env.vps2 -f docker-compose.vps2.yml up -d`
 3. Import (rehearse first, then `--apply`), with the API container also on
    EstateDesk's network:
    ```

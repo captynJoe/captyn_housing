@@ -5,7 +5,7 @@
 # builds there, so CAPTYN Housing deploys and restarts never touch it.
 #
 #   cd ~/ruminjo-housing/deploy/ruminjo
-#   docker compose -p ruminjo --env-file ~/landlord-housing/.env -f docker-compose.vps2.yml up -d
+#   docker compose -p ruminjo --env-file ~/landlord-housing/.env.vps2 -f docker-compose.vps2.yml up -d
 #
 # Secrets come from EstateDesk's existing env file (ESTATEDESK_* names), plus
 # RUMINJO_DB_PASSWORD for the new database. See README.md for the cutover.
@@ -48,8 +48,9 @@ services:
       NODE_ENV: production
       HOME: /tmp
       PORT: 4100
-      BASE_URL: ${ESTATEDESK_BASE_URL:?ESTATEDESK_BASE_URL must be set}
-      CORS_ORIGIN: ${ESTATEDESK_CORS_ORIGIN:?ESTATEDESK_CORS_ORIGIN must be set}
+      # Not EstateDesk's values: those name estatedesk.captyn.shop.
+      BASE_URL: https://ruminjo.org
+      CORS_ORIGIN: https://ruminjo.org
       DATABASE_URL: postgresql://ruminjo:${RUMINJO_DB_PASSWORD:?RUMINJO_DB_PASSWORD must be set}@ruminjo_db:5432/ruminjo?schema=public
       ALLOW_MEMORY_FALLBACK_ON_DB_ERROR: "false"
       EXPOSE_DEV_OTP: "false"
@@ -75,7 +76,7 @@ services:
       MPESA_BUSINESS_SHORT_CODE: ${ESTATEDESK_MPESA_BUSINESS_SHORT_CODE:-}
       MPESA_PARTY_B: ${ESTATEDESK_MPESA_PARTY_B:-}
       MPESA_PASSKEY: ${ESTATEDESK_MPESA_PASSKEY:-}
-      MPESA_CALLBACK_URL: ${ESTATEDESK_MPESA_CALLBACK_URL:-}
+      MPESA_CALLBACK_URL: https://ruminjo.org/api/payments/mpesa/rent-callback
       MPESA_STK_TRANSACTION_TYPE: ${ESTATEDESK_MPESA_STK_TRANSACTION_TYPE:-CustomerPayBillOnline}
       MPESA_HTTP_TIMEOUT_MS: ${ESTATEDESK_MPESA_HTTP_TIMEOUT_MS:-12000}
       MPESA_DEBUG_LOGS: ${ESTATEDESK_MPESA_DEBUG_LOGS:-false}
@@ -92,7 +93,7 @@ services:
       NOTIFICATION_SWEEP_TOKEN: ${ESTATEDESK_NOTIFICATION_SWEEP_TOKEN:-}
       PUSH_VAPID_PUBLIC_KEY: ${ESTATEDESK_PUSH_VAPID_PUBLIC_KEY:-}
       PUSH_VAPID_PRIVATE_KEY: ${ESTATEDESK_PUSH_VAPID_PRIVATE_KEY:-}
-      PUSH_VAPID_SUBJECT: ${ESTATEDESK_PUSH_VAPID_SUBJECT:-mailto:support@ruminjo.org}
+      PUSH_VAPID_SUBJECT: mailto:support@ruminjo.org
       GOOGLE_CLIENT_ID: ${ESTATEDESK_GOOGLE_CLIENT_ID:-}
     volumes:
       - ../..:/app

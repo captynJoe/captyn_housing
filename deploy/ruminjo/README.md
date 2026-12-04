@@ -2,79 +2,50 @@
 
 Ruminjo is this app run for one landlord under his own name. He asked for a
 standalone system and must never see CAPTYN anywhere: his deployment has its
-own database, uploads, domain, M-PESA and SMS accounts, and the Ruminjo look.
-The code is shared; nothing else is.
+own code checkout, database, uploads, domain, M-PESA and SMS accounts, and the
+Ruminjo look. Only the source is shared.
 
 | | CAPTYN Housing | Ruminjo |
 |---|---|---|
+| Code on VPS2 | `~/captyn-housing` | `~/ruminjo-housing` (its own clone) |
 | Pages | `public/` | `dist-brands/ruminjo/public` (`npm run build:brand ruminjo`) |
 | Look and wording | default | `brands/ruminjo/` |
-| API | `captyn_vps2-housing_api-1`, port 4100 | `ruminjo-ruminjo_api-1`, port 4110 (4111 before the switch) |
+| API | `captyn_vps2-housing_api-1`, 10.8.0.1:4100 | `ruminjo-ruminjo_api-1`, 10.8.0.1:4110 |
 | Database | `housing_db` | `ruminjo_db` |
 | Front end served by | VPS6 `edge-housing_web` | VPS6 `edge-landlord_housing_web` |
 
 `npm run build:brand ruminjo` fails if "captyn" is left anywhere in the pages;
 `scripts/import-estatedesk.ts` fails if it is left anywhere in the data.
 
-## Every release
+## Releasing to Ruminjo
 
-1. Deploy CAPTYN Housing as usual (`scripts/deploy-vps2.sh`). It rebuilds
-   `dist/`, then restarts `ruminjo-ruminjo_api-1` onto it.
-2. Here: `npm run build:public && npm run build:brand ruminjo` (node:22 docker).
-   The Ruminjo edge serves `dist-brands/ruminjo/public` directly; no restart.
+Separate from CAPTYN Housing deploys, whenever Ruminjo should get a release:
 
-## Cutover from EstateDesk (once)
+1. VPS2: `cd ~/ruminjo-housing && git pull --ff-only && docker restart ruminjo-ruminjo_api-1`
+   (it rebuilds on start, so ruminjo.org's API is down for a few minutes).
+2. Here, from a clean checkout of the same commit: `npm run build:public &&
+   npm run build:brand ruminjo`, then copy `dist-brands/ruminjo/public` to
+   `~/captyn-housing/dist-brands/ruminjo/public`. No restart.
 
-EstateDesk keeps running untouched until step 6, so ruminjo.org stays up and
-going back is only a matter of changing the upstream back.
+## Setup from EstateDesk (once)
 
-1. **Release** the brand, lease and import commits to CAPTYN Housing (VPS2
-   deploy), then build the pages here: `npm run build:public && npm run
-   build:brand ruminjo`.
-2. **Secrets.** Add `RUMINJO_DB_PASSWORD=<new>` to `~/landlord-housing/.env` on
-   VPS2. Everything else is reused from that file.
-3. **Start Ruminjo** (empty database, migrated on start):
-   ```
-   cd ~/captyn-housing/deploy/ruminjo
-   docker compose -p ruminjo --env-file ~/landlord-housing/.env -f docker-compose.vps2.yml up -d
-   curl -s http://10.8.0.1:4111/health      # "service":"ruminjo-api"
-   ```
-4. **Rehearse the import** (nothing is saved):
-   ```
-   docker compose -p ruminjo ... run --rm --no-deps \
-     -e SOURCE_DATABASE_URL=postgresql://landlord_housing:<pw>@<estatedesk db>:5432/landlord_housing \
-     -v ~/landlord-housing/public/lease-agreements:/leases:ro \
-     ruminjo_api node_modules/.bin/tsx scripts/import-estatedesk.ts --brand RUMINJO \
-       --uploads /var/lib/ruminjo/uploads \
-       --lease RUMINJO-BLDG-00001=/leases/rosa-tenancy-agreement-2025.pdf \
-       --lease RUMINJO-BLDG-00002=/leases/lynas-tenancy-2025.pdf
-   ```
-   The API container needs to reach EstateDesk's database: attach it to
-   `landlord-housing_landlord_housing_network` for the run.
-5. **Import for real**: stop `ruminjo_api`, repeat step 4 with `--apply`, then
-   copy the uploads, renaming the building folders to match the new ids:
-   ```
-   docker run --rm -v landlord-housing_landlord_housing_uploads:/from:ro \
-     -v ruminjo_ruminjo_uploads:/to alpine sh -c \
-     'cp -a /from/. /to/ && cd /to/identity && for d in captyn-bldg-*; do mv "$d" "ruminjo-bldg-${d#captyn-bldg-}"; done'
-   ```
-   Start `ruminjo_api` again and sign in on http://10.8.0.1:4111 checks:
-   both buildings, 76 houses, 8 tenants, leases open.
-6. **Switch ruminjo.org.** The main edge nginx is not touched: its upstream
-   stays `10.8.0.1:4110`, and Ruminjo takes that port over.
-   - VPS2: stop EstateDesk's API (`docker stop landlord-housing-landlord_housing_api-1`),
-     add `RUMINJO_API_PORT=4110` to `~/landlord-housing/.env`, and re-run the
-     `up -d` from step 3.
-   - VPS6 (byg-global `.env`), then recreate only the page server
-     (`docker compose ... up -d --no-deps landlord_housing_web`):
-     ```
-     ESTATEDESK_PUBLIC_DIR=/home/joe/captyn-housing/dist-brands/ruminjo/public
-     ESTATEDESK_WEB_CONF=/home/joe/captyn-housing/deploy/ruminjo/web.conf
-     ```
-   Check ruminjo.org signs in, and view-source shows no "captyn".
-7. **Afterwards.** Leave EstateDesk stopped but keep its database and uploads
-   volumes for a month, then remove them. Everyone signs in again once
-   (sessions are not carried over; cookies are now `ruminjo_*`).
+EstateDesk (`~/landlord-housing`) is switched off rather than run alongside.
 
-**Going back** before EstateDesk is removed: remove `RUMINJO_API_PORT` and
-re-run step 3, start EstateDesk's API, and restore the two VPS6 settings.
+1. VPS2: `git clone` this repo to `~/ruminjo-housing`; add `RUMINJO_DB_PASSWORD`
+   to `~/landlord-housing/.env` (the rest of the secrets are reused from it).
+2. Stop EstateDesk's API (its database stays up for the import), then start
+   Ruminjo from `deploy/ruminjo`:
+   `docker compose -p ruminjo --env-file ~/landlord-housing/.env -f docker-compose.vps2.yml up -d`
+3. Import (rehearse first, then `--apply`), with the API container also on
+   EstateDesk's network:
+   ```
+   tsx scripts/import-estatedesk.ts --brand RUMINJO --uploads /var/lib/ruminjo/uploads \
+     --lease RUMINJO-BLDG-00001=rosa-tenancy-agreement-2025.pdf \
+     --lease RUMINJO-BLDG-00002=lynas-tenancy-2025.pdf
+   ```
+   Copy the uploads volume, renaming `identity/captyn-bldg-*` to `ruminjo-bldg-*`.
+4. VPS6 (byg-global `.env`): `ESTATEDESK_PUBLIC_DIR` and `ESTATEDESK_WEB_CONF`
+   point at this repo's `dist-brands/ruminjo/public` and `deploy/ruminjo/web.conf`;
+   recreate only `landlord_housing_web`. The main edge nginx is untouched.
+5. Keep EstateDesk's database and uploads volumes, stopped, for a month as the
+   backup, then remove them.

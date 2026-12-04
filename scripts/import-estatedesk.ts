@@ -1,5 +1,5 @@
-// Moves a landlord's EstateDesk database (the old landlord-housing fork) into an
-// EMPTY database for a new deployment of this app, e.g. Ruminjo:
+// Moves a landlord's EstateDesk database (the old landlord-housing fork) into a
+// new deployment of this app that has no buildings yet, e.g. Ruminjo:
 //
 //   SOURCE_DATABASE_URL=<estatedesk> DATABASE_URL=<new, migrated, empty> \
 //     tsx scripts/import-estatedesk.ts --brand RUMINJO \
@@ -7,7 +7,9 @@
 //       [--uploads /var/lib/housing/uploads] [--apply]
 //
 // Without --apply everything runs inside a transaction that is rolled back, so
-// a run is a rehearsal. The source is only read.
+// a run is a rehearsal. The source is only read. Stop the new deployment's API
+// for --apply: it keeps saved state in memory and would write it back over the
+// import. Saved state the API wrote on its first start is replaced.
 //
 // - Building ids CAPTYN-BLDG-n become <BRAND>-BLDG-n everywhere they appear
 //   (ids, room links, payment references, upload paths, saved state), and
@@ -174,8 +176,13 @@ async function main() {
         const json = JSON.stringify(
           rows.map((row) => Object.fromEntries(kept.map((column) => [column, row[column]])))
         );
+        // AppState keys the new API already created hold its empty defaults.
+        const onConflict =
+          table === "AppState"
+            ? ` on conflict ("key") do update set "value" = excluded."value", "updatedAt" = excluded."updatedAt"`
+            : "";
         const inserted = await tx.$executeRawUnsafe(
-          `insert into "${table}" (${list}) select ${list} from json_populate_recordset(null::"${table}", $1::json)`,
+          `insert into "${table}" (${list}) select ${list} from json_populate_recordset(null::"${table}", $1::json)${onConflict}`,
           json
         );
         report.push(`${table}: ${inserted}${dropped.length ? ` (left out ${dropped.join(", ")})` : ""}`);

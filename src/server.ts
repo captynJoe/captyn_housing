@@ -5122,9 +5122,37 @@ async function bootstrap() {
     smsNotificationService,
     outboundMessageService,
     residentNotificationPreferenceService,
-    allowSystemSms: ({ notification, kind }) =>
-      automaticMessageRuleService.allows(notification.buildingId, kind),
+    allowSystemSms: ({ notification, kind }) => {
+      if (
+        notification.source === "rent" &&
+        (kind === "rent_reminder" || kind === "overdue_notice") &&
+        !String(notification.dedupeKey ?? "").startsWith("rent-promise-")
+      ) {
+        const arrangement = rentPaymentArrangements.get(
+          rentPaymentArrangementKey(notification.buildingId, notification.houseNumber)
+        );
+        const balance = Number(
+          rentLedgerService.getRentDue(notification.buildingId, notification.houseNumber)?.balanceKsh ?? 0
+        );
+        const today = new Date().toISOString().slice(0, 10);
+        if (balance > 0 && arrangement?.status === "active" && arrangement.promisedDate >= today) {
+          return false;
+        }
+      }
+      return automaticMessageRuleService.allows(notification.buildingId, kind);
+    },
     resolveRecipient: resolveResidentNotificationRecipient
+  });
+
+  rentLedgerService.setLatePenaltyAppliedHandler(({ buildingId, houseNumber, charge }) => {
+    userSupportService.enqueueSystemNotifications(buildingId, houseNumber, [{
+      title: "Late Rent Fee Applied",
+      message: `A late rent fee of KSh ${charge.amountKsh.toLocaleString("en-US")} was added for ${charge.billingMonth}. Outstanding balance updated.`,
+      level: "warning",
+      source: "rent",
+      createdAt: charge.appliedAt,
+      dedupeKey: `rent-late-fee-${buildingId}-${houseNumber}-${charge.id}`
+    }]);
   });
 
   const mapRoomRentDefault = (row: {
@@ -5984,6 +6012,8 @@ async function bootstrap() {
     rentRemindersEnabled: record.rentRemindersEnabled,
     utilityRemindersEnabled: record.utilityRemindersEnabled,
     overdueNoticesEnabled: record.overdueNoticesEnabled,
+    lateFeeNoticesEnabled: record.lateFeeNoticesEnabled,
+    meterReadingReceiptsEnabled: record.meterReadingReceiptsEnabled,
     updatedAt: record.updatedAt
   });
 
@@ -11256,7 +11286,9 @@ async function bootstrap() {
           paymentReceiptsEnabled: parsed.paymentReceiptsEnabled,
           rentRemindersEnabled: parsed.rentRemindersEnabled,
           utilityRemindersEnabled: parsed.utilityRemindersEnabled,
-          overdueNoticesEnabled: parsed.overdueNoticesEnabled
+          overdueNoticesEnabled: parsed.overdueNoticesEnabled,
+          lateFeeNoticesEnabled: parsed.lateFeeNoticesEnabled,
+          meterReadingReceiptsEnabled: parsed.meterReadingReceiptsEnabled
         }
       );
       const building = await store.getBuilding(parsed.buildingId);
@@ -15034,6 +15066,22 @@ async function bootstrap() {
         const outcome = enqueueResidentBillingNotifications(buildingId, houseNumber);
         rentNotificationsCreated += outcome.rentInsertedCount;
         utilityNotificationsCreated += outcome.utilityInsertedCount;
+        const rentBalanceKsh = Math.max(0, Math.round(Number(rentLedgerService.getRentDue(buildingId, houseNumber)?.balanceKsh ?? 0)));
+        const arrangement = getRentPaymentArrangement(buildingId, houseNumber, rentBalanceKsh);
+        if (arrangement && rentBalanceKsh > 0) {
+          const today = new Date().toISOString().slice(0, 10);
+          const tomorrowDate = new Date(today + "T00:00:00.000Z");
+          tomorrowDate.setUTCDate(tomorrowDate.getUTCDate() + 1);
+          const tomorrow = tomorrowDate.toISOString().slice(0, 10);
+          const notification = arrangement.status === "active" && arrangement.promisedDate === tomorrow
+            ? { title: "Rent payment due tomorrow", message: "Reminder: you agreed to pay KSh " + rentBalanceKsh.toLocaleString("en-US") + " by " + arrangement.promisedDate + ". Please make the payment by then. If already paid, please disregard.", level: "warning" as const, dedupeKey: "rent-promise-reminder-" + arrangement.id }
+            : arrangement.status === "missed"
+              ? { title: "Rent payment arrangement missed", message: "We have not received the rent payment agreed by " + arrangement.promisedDate + ". Your outstanding balance is KSh " + rentBalanceKsh.toLocaleString("en-US") + ". Please contact management to update your payment plan.", level: "warning" as const, dedupeKey: "rent-promise-missed-" + arrangement.id }
+              : null;
+          if (notification) {
+            rentNotificationsCreated += userSupportService.enqueueSystemNotifications(buildingId, houseNumber, [{ ...notification, source: "rent", createdAt: new Date().toISOString() }]).length;
+          }
+        }
       }
 
       return res.json({
@@ -18084,7 +18132,8 @@ async function bootstrap() {
       };
       residentPaymentReports.set(report.id, updated);
       persistRuntimeQueuesState();
-      userSupportService.enqueueSystemNotifications(report.buildingId, report.houseNumber, [{
+      if (decision === "reject" || report.paymentType !== "utilities") {
+        userSupportService.enqueueSystemNotifications(report.buildingId, report.houseNumber, [{
         title: decision === "approve" ? "Payment confirmed" : "Payment report needs attention",
         message: decision === "approve"
           ? `Management confirmed your ${report.paymentType === "utilities" ? `${report.utilityType ?? "utility"} utility` : report.paymentType === "rent_deposit" ? "rent deposit" : report.paymentType === "utility_deposit" ? "utility deposit" : "rent"} payment of KSh ${report.amountKsh.toLocaleString("en-KE")}.`
@@ -18093,6 +18142,7 @@ async function bootstrap() {
         source: "system",
         dedupeKey: `resident-payment-report-${report.id}-${decision}`
       }]);
+      }
       return res.json({ data: updated });
     } catch (error) {
       return next(error);
@@ -20013,6 +20063,11 @@ async function bootstrap() {
           actor: actorFromLandlordContext(context),
           metadata: { promisedDate, balanceAtPromiseKsh, note: note || undefined }
         });
+        userSupportService.enqueueSystemNotifications(building.id, houseNumber, [{
+          title: "Rent payment arrangement confirmed",
+          message: "Management recorded your agreement to pay KSh " + balanceAtPromiseKsh.toLocaleString("en-US") + " by " + promisedDate + (note ? ". Note: " + note : ""),
+          level: "info", source: "rent", createdAt: now, dedupeKey: "rent-promise-confirmed-" + arrangement.id
+        }]);
         return res.status(201).json({ data: getRentPaymentArrangement(building.id, houseNumber, balanceAtPromiseKsh), role: context.role });
       } catch (error) {
         return next(error);
@@ -21201,6 +21256,8 @@ async function bootstrap() {
         utilityType: "water" | "electricity";
         billingMonth: string;
         unitsConsumed: number;
+        reading: number;
+        billId?: string;
         amountKsh: number;
       }> = [];
       const failures: Array<{ houseNumber: string; utilityType: string; error: string }> = [];
@@ -21327,6 +21384,7 @@ async function bootstrap() {
               utilityType,
               billingMonth: currentMonth,
               unitsConsumed: baselineUnits,
+              reading: entry.reading,
               amountKsh: 0
             });
             continue;
@@ -21435,6 +21493,8 @@ async function bootstrap() {
               utilityType,
               billingMonth: usageMonth,
               unitsConsumed: charge.unitsConsumed,
+              reading: entry.reading,
+              billId: usageBill.id,
               amountKsh: usageBill.amountKsh
             });
             continue;
@@ -21503,6 +21563,8 @@ async function bootstrap() {
             utilityType,
             billingMonth: bill.billingMonth,
             unitsConsumed: bill.unitsConsumed,
+            reading: entry.reading,
+            billId: bill.id,
             amountKsh: bill.amountKsh
           });
         } catch (error) {
@@ -21523,6 +21585,16 @@ async function bootstrap() {
       }
 
       if (saved.length > 0) {
+        for (const item of saved.filter((reading) => reading.billId)) {
+          userSupportService.enqueueSystemNotifications(building.id, item.houseNumber, [{
+            title: `${item.utilityType === "water" ? "Water" : "Electricity"} Meter Reading Recorded`,
+            message: `Your ${item.utilityType} reading for ${item.billingMonth} is ${item.reading}; ${item.unitsConsumed} units recorded and KSh ${item.amountKsh.toLocaleString("en-US")} billed.`,
+            level: "info",
+            source: "system",
+            createdAt: now.toISOString(),
+            dedupeKey: `utility-meter-reading-${building.id}-${item.houseNumber}-${item.utilityType}-${item.billingMonth}-${item.reading}`
+          }]);
+        }
         const totalKsh = saved.reduce((sum, item) => sum + item.amountKsh, 0);
         await enqueueOwnerNotificationForManagementAction(context, {
           title: "Meter Readings Recorded",

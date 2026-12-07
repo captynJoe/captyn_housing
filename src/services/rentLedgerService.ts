@@ -60,6 +60,7 @@ export interface RentPaymentEvent {
 interface ReminderState {
   d3CycleKey?: string;
   d1CycleKey?: string;
+  overdueWeekKey?: string;
   overdueDateKey?: string;
 }
 
@@ -76,6 +77,12 @@ export interface RentLatePenaltyCharge {
   dueDate: string;
   appliedAt: string;
   note?: string;
+}
+
+export interface RentLatePenaltyAppliedEvent {
+  buildingId: string;
+  houseNumber: string;
+  charge: RentLatePenaltyCharge;
 }
 
 export interface RentOpeningArrears {
@@ -399,6 +406,8 @@ export class RentLedgerService {
     return this.balanceSetsSince;
   }
 
+  private latePenaltyAppliedHandler?: (event: RentLatePenaltyAppliedEvent) => void;
+
   setStateChangeHandler(handler?: RentLedgerStateChangeHandler): void {
     this.stateChangeHandler = handler;
   }
@@ -409,6 +418,10 @@ export class RentLedgerService {
 
   setLatePenaltyPolicyResolver(resolver?: RentLatePenaltyPolicyResolver): void {
     this.latePenaltyPolicyResolver = resolver;
+  }
+
+  setLatePenaltyAppliedHandler(handler?: (event: RentLatePenaltyAppliedEvent) => void): void {
+    this.latePenaltyAppliedHandler = handler;
   }
 
   exportState(): RentLedgerPersistedState {
@@ -1254,6 +1267,10 @@ export class RentLedgerService {
     const daysToDue = dayDiff(now, toUtcDate(record.dueDate));
     const dueCycleKey = isoDateKey(record.dueDate);
     const createdAt = now.toISOString();
+    const todayDate = new Date(`${isoDateKey(createdAt)}T00:00:00.000Z`);
+    const weekStart = new Date(todayDate);
+    weekStart.setUTCDate(weekStart.getUTCDate() - ((weekStart.getUTCDay() + 6) % 7));
+    const overdueWeekKey = isoDateKey(weekStart.toISOString());
     const reminders: RentReminderNotification[] = [];
     const dedupeBase = `${record.buildingId}-${record.houseNumber}`;
 
@@ -1286,11 +1303,10 @@ export class RentLedgerService {
     // Overdue only after the end of day 5 (see rentSchedule.ts).
     const stage = rentStage(record.dueDate, now);
     if (stage === "overdue" || stage === "late") {
-      const todayKey = isoDateKey(createdAt);
       const payBy = rentSchedule(record.dueDate).payBy;
       const daysOverdue = payBy ? Math.max(1, Math.ceil((now.getTime() - payBy.getTime()) / (24 * 60 * 60 * 1000))) : 1;
-      if (record.reminderState.overdueDateKey !== todayKey) {
-        record.reminderState.overdueDateKey = todayKey;
+      if (record.reminderState.overdueWeekKey !== overdueWeekKey) {
+        record.reminderState.overdueWeekKey = overdueWeekKey;
         reminders.push({
           buildingId: record.buildingId,
           houseNumber: record.houseNumber,
@@ -1298,7 +1314,7 @@ export class RentLedgerService {
           message: `Rent is overdue by ${daysOverdue} day(s). Outstanding balance is KSh ${record.balanceKsh.toLocaleString("en-US")}.`,
           level: "warning",
           createdAt,
-          dedupeKey: `rent-reminder-overdue-${dedupeBase}-${todayKey}`
+          dedupeKey: `rent-reminder-overdue-${dedupeBase}-${overdueWeekKey}`
         });
       }
     }
@@ -1489,6 +1505,11 @@ export class RentLedgerService {
       }.`
     };
     record.latePenaltyCharges = [...(record.latePenaltyCharges ?? []), charge];
+    this.latePenaltyAppliedHandler?.({
+      buildingId: record.buildingId,
+      houseNumber: record.houseNumber,
+      charge: { ...charge }
+    });
     settleBalance(record, policy.amountKsh);
     record.updatedAt = appliedAt;
     return true;

@@ -3,6 +3,8 @@ export type AutomaticMessageKind =
   | "rent_reminder"
   | "utility_reminder"
   | "overdue_notice"
+  | "late_fee"
+  | "meter_reading"
   | "general";
 
 export interface AutomaticMessageRules {
@@ -10,6 +12,8 @@ export interface AutomaticMessageRules {
   rentRemindersEnabled: boolean;
   utilityRemindersEnabled: boolean;
   overdueNoticesEnabled: boolean;
+  lateFeeNoticesEnabled: boolean;
+  meterReadingReceiptsEnabled: boolean;
 }
 
 export interface AutomaticMessageRuleRecord extends AutomaticMessageRules {
@@ -29,7 +33,9 @@ export const DEFAULT_AUTOMATIC_MESSAGE_RULES: AutomaticMessageRules = {
   paymentReceiptsEnabled: true,
   rentRemindersEnabled: true,
   utilityRemindersEnabled: true,
-  overdueNoticesEnabled: true
+  overdueNoticesEnabled: true,
+  lateFeeNoticesEnabled: true,
+  meterReadingReceiptsEnabled: true
 };
 
 function normalizeBuildingId(value: unknown): string {
@@ -65,6 +71,14 @@ function normalizeRules(
     overdueNoticesEnabled: normalizeBoolean(
       value?.overdueNoticesEnabled,
       DEFAULT_AUTOMATIC_MESSAGE_RULES.overdueNoticesEnabled
+    ),
+    lateFeeNoticesEnabled: normalizeBoolean(
+      value?.lateFeeNoticesEnabled,
+      DEFAULT_AUTOMATIC_MESSAGE_RULES.lateFeeNoticesEnabled
+    ),
+    meterReadingReceiptsEnabled: normalizeBoolean(
+      value?.meterReadingReceiptsEnabled,
+      DEFAULT_AUTOMATIC_MESSAGE_RULES.meterReadingReceiptsEnabled
     )
   };
 }
@@ -147,6 +161,12 @@ export class AutomaticMessageRuleService {
     if (typeof patch.overdueNoticesEnabled === "boolean") {
       nextRules.overdueNoticesEnabled = patch.overdueNoticesEnabled;
     }
+    if (typeof patch.lateFeeNoticesEnabled === "boolean") {
+      nextRules.lateFeeNoticesEnabled = patch.lateFeeNoticesEnabled;
+    }
+    if (typeof patch.meterReadingReceiptsEnabled === "boolean") {
+      nextRules.meterReadingReceiptsEnabled = patch.meterReadingReceiptsEnabled;
+    }
 
     const updated: AutomaticMessageRuleRecord = {
       buildingId: normalizedBuildingId,
@@ -187,6 +207,12 @@ export class AutomaticMessageRuleService {
     }
     if (kind === "overdue_notice") {
       return rules.overdueNoticesEnabled;
+    }
+    if (kind === "late_fee") {
+      return rules.lateFeeNoticesEnabled;
+    }
+    if (kind === "meter_reading") {
+      return rules.meterReadingReceiptsEnabled;
     }
 
     return true;

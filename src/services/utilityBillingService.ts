@@ -2391,6 +2391,9 @@ export class UtilityBillingService {
     const normalizedHouse = normalizeHouseNumber(houseNumber);
     const createdAt = nowIso();
     const todayKey = createdAt.slice(0, 10);
+    const weekStart = new Date(`${todayKey}T00:00:00.000Z`);
+    weekStart.setUTCDate(weekStart.getUTCDate() - ((weekStart.getUTCDay() + 6) % 7));
+    const overdueWeekKey = weekStart.toISOString().slice(0, 10);
 
     const bills = this.listBillsForHouse(
       normalizedBuildingId,
@@ -2444,7 +2447,7 @@ export class UtilityBillingService {
           message: `${utilityLabel} balance ${balanceText} is overdue for ${bill.billingMonth}.`,
           level: "warning",
           createdAt,
-          dedupeKey: `utility-reminder-overdue-${bill.utilityType}-${normalizedBuildingId}-${normalizedHouse}-${bill.billingMonth}-${todayKey}`
+          dedupeKey: `utility-reminder-overdue-${bill.utilityType}-${normalizedBuildingId}-${normalizedHouse}-${bill.billingMonth}-${overdueWeekKey}`
         });
       }
     }

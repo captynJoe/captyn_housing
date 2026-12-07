@@ -49,7 +49,8 @@ function classifyNotification(item: Pick<UserNotification, "source" | "dedupeKey
   }
   if (
     dedupeKey.startsWith("utility-reminder-") ||
-    dedupeKey.startsWith("utility-payment-")
+    dedupeKey.startsWith("utility-payment-") ||
+    dedupeKey.startsWith("utility-meter-reading-")
   ) {
     return "utility";
   }
@@ -63,6 +64,16 @@ function classifySmsNotificationKind(
   item: Pick<UserNotification, "source" | "dedupeKey">
 ): ResidentSmsNotificationKind {
   const dedupeKey = String(item.dedupeKey ?? "").trim();
+
+  if (dedupeKey.startsWith("rent-late-fee-")) {
+    return "late_fee";
+  }
+  if (dedupeKey.startsWith("rent-promise-missed-")) return "overdue_notice";
+  if (dedupeKey.startsWith("rent-promise-confirmed-") || dedupeKey.startsWith("rent-promise-reminder-")) return "rent_reminder";
+
+  if (dedupeKey.startsWith("utility-meter-reading-")) {
+    return "meter_reading";
+  }
 
   if (
     dedupeKey.startsWith("rent-reminder-overdue-") ||

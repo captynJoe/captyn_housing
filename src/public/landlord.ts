@@ -67,6 +67,8 @@ const messageRuleUtilityRemindersEl = document.getElementById(
 const messageRuleOverdueNoticesEl = document.getElementById(
   "message-rule-overdue-notices"
 );
+const messageRuleLateFeesEl = document.getElementById("message-rule-late-fees");
+const messageRuleMeterReadingsEl = document.getElementById("message-rule-meter-readings");
 const messageRulesSaveBtnEl = document.getElementById("message-rules-save-btn");
 const messageCenterFormEl = document.getElementById("message-center-form");
 const messageRecipientScopeEl = document.getElementById("message-recipient-scope");
@@ -776,6 +778,8 @@ const state = {
     rentRemindersEnabled: true,
     utilityRemindersEnabled: true,
     overdueNoticesEnabled: true,
+    lateFeeNoticesEnabled: true,
+    meterReadingReceiptsEnabled: true,
     updatedAt: ""
   },
   selectedMessageBuildingId: "",
@@ -1376,6 +1380,14 @@ function setAutomaticMessageRules(rules = {}) {
       typeof rules.overdueNoticesEnabled === "boolean"
         ? rules.overdueNoticesEnabled
         : true,
+    lateFeeNoticesEnabled:
+      typeof rules.lateFeeNoticesEnabled === "boolean"
+        ? rules.lateFeeNoticesEnabled
+        : true,
+    meterReadingReceiptsEnabled:
+      typeof rules.meterReadingReceiptsEnabled === "boolean"
+        ? rules.meterReadingReceiptsEnabled
+        : true,
     updatedAt: String(rules.updatedAt ?? "")
   };
 }
@@ -1438,7 +1450,9 @@ function renderAutomaticMessageRules() {
     [messageRulePaymentReceiptsEl, rules.paymentReceiptsEnabled],
     [messageRuleRentRemindersEl, rules.rentRemindersEnabled],
     [messageRuleUtilityRemindersEl, rules.utilityRemindersEnabled],
-    [messageRuleOverdueNoticesEl, rules.overdueNoticesEnabled]
+    [messageRuleOverdueNoticesEl, rules.overdueNoticesEnabled],
+    [messageRuleLateFeesEl, rules.lateFeeNoticesEnabled],
+    [messageRuleMeterReadingsEl, rules.meterReadingReceiptsEnabled]
   ];
 
   pairs.forEach(([element, checked]) => {
@@ -2909,7 +2923,7 @@ function buildFollowUpRows() {
         reason = `Rent overdue · grace ends ${followUpDay(dueAt + 9 * 86_400_000)}`;
       } else if (utilityOverdueKsh > 0) {
         group = "warn";
-        reason = "Water bill overdue";
+        reason = "Utility bill overdue";
       } else if (rentOwedKsh > 0 && stage === "due") {
         group = "remind";
         reason = `Rent due · pay by ${followUpDay(dueAt + 4 * 86_400_000)}`;
@@ -2980,6 +2994,7 @@ function renderFollowUp() {
             <strong>${escapeHtml(row.reason)}</strong>
             <span>${escapeHtml(row.owes.join(" · "))}</span>
           </div>
+          ${row.phone ? `<button type="button" data-followup-message data-building-id="${escapeHtml(row.buildingId)}" data-house-number="${escapeHtml(row.houseNumber)}" data-balance-ksh="${escapeHtml(String(row.totalKsh))}" data-reason="${escapeHtml(row.reason)}">Message</button>` : ""}
           <button type="button" data-followup-open data-building-id="${escapeHtml(row.buildingId)}" data-house-number="${escapeHtml(row.houseNumber)}">Open</button>
         </article>`).join("")}
     </section>`;
@@ -2987,7 +3002,31 @@ function renderFollowUp() {
 }
 
 document.getElementById("followup-list")?.addEventListener("click", (event) => {
-  const button = event.target instanceof HTMLElement ? event.target.closest("[data-followup-open]") : null;
+  const target = event.target instanceof HTMLElement ? event.target : null;
+  const messageButton = target?.closest("[data-followup-message]");
+  if (messageButton instanceof HTMLButtonElement) {
+    const buildingId = String(messageButton.dataset.buildingId ?? "").trim();
+    const houseNumber = normalizeHouse(messageButton.dataset.houseNumber);
+    const balanceKsh = Math.max(0, Math.round(Number(messageButton.dataset.balanceKsh) || 0));
+    const reason = String(messageButton.dataset.reason ?? "Follow up on the outstanding balance");
+    if (!buildingId || !houseNumber) return;
+    state.selectedMessageBuildingId = buildingId;
+    renderMessageCenterBuildingOptions();
+    if (messageBuildingSelectEl instanceof HTMLSelectElement) messageBuildingSelectEl.value = buildingId;
+    if (messageRecipientScopeEl instanceof HTMLSelectElement) messageRecipientScopeEl.value = "room";
+    updateMessageCenterRecipientFields();
+    if (messageHouseNumberEl instanceof HTMLInputElement) messageHouseNumberEl.value = houseNumber;
+    if (messageTitleEl instanceof HTMLInputElement) messageTitleEl.value = "Payment follow-up";
+    if (messageBodyEl instanceof HTMLTextAreaElement) {
+      const draft = `House ${houseNumber}: KSh ${balanceKsh.toLocaleString("en-US")} outstanding. ${reason}. Please contact management with your payment update.`;
+      messageBodyEl.value = draft.slice(0, 145);
+    }
+    updateMessageCharacterCount();
+    setActiveLandlordView("messages");
+    messageBodyEl?.focus();
+    return;
+  }
+  const button = target?.closest("[data-followup-open]");
   if (!(button instanceof HTMLButtonElement)) return;
   openRoomAccountPage(button.dataset.buildingId, button.dataset.houseNumber);
 });
@@ -5152,7 +5191,9 @@ async function saveAutomaticMessageRules(event) {
         paymentReceiptsEnabled: Boolean(messageRulePaymentReceiptsEl?.checked),
         rentRemindersEnabled: Boolean(messageRuleRentRemindersEl?.checked),
         utilityRemindersEnabled: Boolean(messageRuleUtilityRemindersEl?.checked),
-        overdueNoticesEnabled: Boolean(messageRuleOverdueNoticesEl?.checked)
+        overdueNoticesEnabled: Boolean(messageRuleOverdueNoticesEl?.checked),
+        lateFeeNoticesEnabled: Boolean(messageRuleLateFeesEl?.checked),
+        meterReadingReceiptsEnabled: Boolean(messageRuleMeterReadingsEl?.checked)
       })
     });
 

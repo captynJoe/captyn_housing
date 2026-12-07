@@ -309,14 +309,18 @@ export const landlordAutomaticMessageRulesUpdateSchema = z
     paymentReceiptsEnabled: z.boolean().optional(),
     rentRemindersEnabled: z.boolean().optional(),
     utilityRemindersEnabled: z.boolean().optional(),
-    overdueNoticesEnabled: z.boolean().optional()
+    overdueNoticesEnabled: z.boolean().optional(),
+    lateFeeNoticesEnabled: z.boolean().optional(),
+    meterReadingReceiptsEnabled: z.boolean().optional()
   })
   .refine(
     (value) =>
       typeof value.paymentReceiptsEnabled === "boolean" ||
       typeof value.rentRemindersEnabled === "boolean" ||
       typeof value.utilityRemindersEnabled === "boolean" ||
-      typeof value.overdueNoticesEnabled === "boolean",
+      typeof value.overdueNoticesEnabled === "boolean" ||
+      typeof value.lateFeeNoticesEnabled === "boolean" ||
+      typeof value.meterReadingReceiptsEnabled === "boolean",
     {
       message: "Provide at least one automatic message rule to update."
     }

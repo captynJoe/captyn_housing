@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { rentMonthFigures, type RentBalanceSet } from "./rentMonth.js";
-import { rentSchedule, rentStage } from "./rentSchedule.js";
+import {
+  RENT_GRACE_UNTIL_DAY,
+  RENT_PAY_WITHIN_DAYS,
+  rentSchedule,
+  rentStage
+} from "./rentSchedule.js";
 import type {
   RentMpesaCallbackInput,
   UpsertRentDueInput
@@ -1266,6 +1271,17 @@ export class RentLedgerService {
     const now = new Date();
     const daysToDue = dayDiff(now, toUtcDate(record.dueDate));
     const dueCycleKey = isoDateKey(record.dueDate);
+    const schedule = rentSchedule(record.dueDate);
+    const graceDays = Math.max(0, RENT_GRACE_UNTIL_DAY - RENT_PAY_WITHIN_DAYS);
+    const graceEndsLabel = schedule.graceEnds?.toLocaleDateString("en-GB", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      timeZone: "Africa/Nairobi"
+    }) ?? "";
+    const graceEndsCopy = graceEndsLabel
+      ? `The ${graceDays}-day grace period ends ${graceEndsLabel}.`
+      : "A 5-day grace period follows the rent due window.";
     const createdAt = now.toISOString();
     const todayDate = new Date(`${isoDateKey(createdAt)}T00:00:00.000Z`);
     const weekStart = new Date(todayDate);
@@ -1280,7 +1296,7 @@ export class RentLedgerService {
         buildingId: record.buildingId,
         houseNumber: record.houseNumber,
         title: "Rent Reminder (D-3)",
-        message: `Rent balance KSh ${record.balanceKsh.toLocaleString("en-US")} is due in 3 days.`,
+        message: `Rent balance KSh ${record.balanceKsh.toLocaleString("en-US")} is due in 3 days. ${graceEndsCopy}`,
         level: "info",
         createdAt,
         dedupeKey: `rent-reminder-d3-${dedupeBase}-${dueCycleKey}`
@@ -1293,7 +1309,7 @@ export class RentLedgerService {
         buildingId: record.buildingId,
         houseNumber: record.houseNumber,
         title: "Rent Reminder (D-1)",
-        message: `Rent balance KSh ${record.balanceKsh.toLocaleString("en-US")} is due tomorrow.`,
+        message: `Rent balance KSh ${record.balanceKsh.toLocaleString("en-US")} is due tomorrow. ${graceEndsCopy}`,
         level: "warning",
         createdAt,
         dedupeKey: `rent-reminder-d1-${dedupeBase}-${dueCycleKey}`
@@ -1303,15 +1319,18 @@ export class RentLedgerService {
     // Overdue only after the end of day 5 (see rentSchedule.ts).
     const stage = rentStage(record.dueDate, now);
     if (stage === "overdue" || stage === "late") {
-      const payBy = rentSchedule(record.dueDate).payBy;
+      const payBy = schedule.payBy;
       const daysOverdue = payBy ? Math.max(1, Math.ceil((now.getTime() - payBy.getTime()) / (24 * 60 * 60 * 1000))) : 1;
+      const graceStatusCopy = graceEndsLabel
+        ? `Your ${graceDays}-day grace period ${stage === "overdue" ? "ends" : "ended"} ${graceEndsLabel}.`
+        : `Your ${graceDays}-day grace period ${stage === "overdue" ? "is still active" : "has ended"}.`;
       if (record.reminderState.overdueWeekKey !== overdueWeekKey) {
         record.reminderState.overdueWeekKey = overdueWeekKey;
         reminders.push({
           buildingId: record.buildingId,
           houseNumber: record.houseNumber,
           title: "Rent Overdue",
-          message: `Rent is overdue by ${daysOverdue} day(s). Outstanding balance is KSh ${record.balanceKsh.toLocaleString("en-US")}.`,
+          message: `Rent is overdue by ${daysOverdue} day${daysOverdue === 1 ? "" : "s"}. Outstanding balance is KSh ${record.balanceKsh.toLocaleString("en-US")}. ${graceStatusCopy}`,
           level: "warning",
           createdAt,
           dedupeKey: `rent-reminder-overdue-${dedupeBase}-${overdueWeekKey}`

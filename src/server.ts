@@ -5147,7 +5147,7 @@ async function bootstrap() {
   rentLedgerService.setLatePenaltyAppliedHandler(({ buildingId, houseNumber, charge }) => {
     userSupportService.enqueueSystemNotifications(buildingId, houseNumber, [{
       title: "Late Rent Fee Applied",
-      message: `A late rent fee of KSh ${charge.amountKsh.toLocaleString("en-US")} was added for ${charge.billingMonth}. Outstanding balance updated.`,
+      message: `A late rent fee of KSh ${charge.amountKsh.toLocaleString("en-US")} was added for ${charge.billingMonth}. ${charge.note ?? ""} Outstanding balance updated.`,
       level: "warning",
       source: "rent",
       createdAt: charge.appliedAt,

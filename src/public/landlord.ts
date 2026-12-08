@@ -1472,7 +1472,7 @@ function renderAutomaticMessageRules() {
 const MESSAGE_TEMPLATES = {
   rent_reminder: {
     title: "Rent reminder",
-    body: "Rent is due. Please pay and check details: https://housing.captyn.shop"
+    body: "Rent can be paid by day 5; the 5-day grace period ends on day 10. Check your exact balance and dates: https://housing.captyn.shop"
   },
   payment_received: {
     title: "Payment received",

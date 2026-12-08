@@ -1472,27 +1472,27 @@ function renderAutomaticMessageRules() {
 const MESSAGE_TEMPLATES = {
   rent_reminder: {
     title: "Rent reminder",
-    body: "Reminder: rent is due. Please make payment and share confirmation. If already paid, please disregard."
+    body: "Rent is due. Please pay and check details: https://housing.captyn.shop/resident"
   },
   payment_received: {
     title: "Payment received",
-    body: "Your payment has been received and your account updated. Thank you."
+    body: "Your payment is recorded. View your updated account: https://housing.captyn.shop/resident"
   },
   utility_reminder: {
     title: "Utility bill reminder",
-    body: "Your utility bill is ready. Please check the amount and due date in your resident account."
+    body: "Your utility bill is ready. View amount and due date: https://housing.captyn.shop/resident"
   },
   meter_reading: {
     title: "Meter reading update",
-    body: "Your latest meter reading has been recorded. Please check your resident account for the updated bill."
+    body: "Your reading is recorded. View reading and bill: https://housing.captyn.shop/resident"
   },
   late_fee: {
     title: "Late fee notice",
-    body: "A late fee has been added to your outstanding rent balance. Please review your account or contact management."
+    body: "A late fee was applied. View your updated rent balance: https://housing.captyn.shop/resident"
   },
   maintenance: {
     title: "Maintenance update",
-    body: "Management has an update about maintenance at your house. Please contact us if you need more details."
+    body: "View the maintenance update in your resident account: https://housing.captyn.shop/resident"
   }
 };
 

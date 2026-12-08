@@ -134,9 +134,22 @@ function allowSmsForCategory(
   return false;
 }
 
+const RESIDENT_PORTAL_URL = "https://housing.captyn.shop/resident";
+const RESIDENT_PORTAL_SUFFIX = ` ${RESIDENT_PORTAL_URL}`;
+const RESIDENT_SMS_MAX_LENGTH = 160;
+
 function buildSmsBody(notification: UserNotification): string {
-  const body = `${notification.title}: ${notification.message}`.trim();
-  return `${body} - Housing Portal`;
+  const title = String(notification.title ?? "").trim();
+  const message = String(notification.message ?? "").trim();
+  const body = title ? `${title}: ${message}` : message;
+  const maxBodyLength = RESIDENT_SMS_MAX_LENGTH - RESIDENT_PORTAL_SUFFIX.length;
+  if (body.length <= maxBodyLength) {
+    return `${body}${RESIDENT_PORTAL_SUFFIX}`;
+  }
+
+  const titlePrefix = title ? `${title}: ` : "";
+  const messageLength = Math.max(0, maxBodyLength - titlePrefix.length - 3);
+  return `${titlePrefix}${message.slice(0, messageLength).trimEnd()}...${RESIDENT_PORTAL_SUFFIX}`;
 }
 
 export class NotificationDeliveryService {

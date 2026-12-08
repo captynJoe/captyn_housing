@@ -5,7 +5,7 @@ import { applyHouseSheetImport, buildXlsx, describeHouseSheetPlan, houseSheetRow
 import { createMeterReadingsView } from "./meter-readings.js?v=4568140d42";
 import { createBalancesView } from "./balances-view.js?v=97b4ee8609";
 import { createUploadedImageGallery, renderSelectedImagePreviews, uploadImageFiles, validateImageFiles } from "./media-upload.js?v=549f6d7675";
-import { applyDocumentBranding, getLandlordPortalTitle, getLandlordShellBrand } from "./portal-branding.js?v=9b283694b2";
+import { applyDocumentBranding, getLandlordPortalTitle, getLandlordShellBrand } from "./portal-branding.js?v=45c0f73cd0";
 const LANDLORD_SW_URL = "/resident-sw.js?v=c3d081b975";
 const authStatusEl = document.getElementById("auth-status");
 const landlordRoleEl = document.getElementById("landlord-role");
@@ -1143,6 +1143,10 @@ const MESSAGE_TEMPLATES = {
         title: "Payment received",
         body: "Your payment is recorded. View your updated account: https://housing.captyn.shop"
     },
+    deposit_request: {
+        title: "Deposit request",
+        body: "Please pay your agreed security deposit of KSh [AMOUNT] by [DATE]. Use [PAYMENT METHOD] and share proof of payment. Contact management if already paid."
+    },
     utility_reminder: {
         title: "Utility bill reminder",
         body: "Your utility bill is ready. View amount and due date: https://housing.captyn.shop"
@@ -1174,7 +1178,10 @@ function applyMessageTemplate() {
     updateMessageCharacterCount();
 }
 function getMessagePhoneNumbers() {
-    return String(messagePhoneNumberEl?.value || "").split(/[\n,;]+/).map((phone) => phone.trim()).filter(Boolean);
+    return String(messagePhoneNumberEl?.value || "")
+        .split(/[\n,;]+/)
+        .map((phone) => phone.trim())
+        .filter(Boolean);
 }
 function updateMessageCenterRecipientFields() {
     const scope = String(messageRecipientScopeEl?.value || "room");
@@ -1491,6 +1498,11 @@ function setActiveLandlordView(nextView, options = {}) {
         syncSettingsBuildingOptions();
         void loadAutomaticMessageRules(getSelectedSettingsBuildingId()).catch((error) => {
             handleLandlordError(error, "Unable to load automatic SMS.");
+        });
+    }
+    if (targetView === "followup" && (previousView !== "followup" || options.forceLoad) && !options.skipLoad) {
+        void loadLandlordTickets().catch((error) => {
+            handleLandlordError(error, "Unable to load resident issues.");
         });
     }
     if (targetView === "meters") {
@@ -4194,16 +4206,11 @@ async function loadMessageCenter() {
     const params = new URLSearchParams({ limit: "100" });
     if (state.selectedMessageBuildingId) {
         params.set("rulesBuildingId", state.selectedMessageBuildingId);
-        state.selectedTicketBuildingId = state.selectedMessageBuildingId;
-        if (landlordTicketBuildingSelectEl instanceof HTMLSelectElement) {
-            landlordTicketBuildingSelectEl.value = state.selectedMessageBuildingId;
-        }
     }
     const payload = await requestJson(`/api/landlord/messages?${params.toString()}`, {
         cache: "no-store"
     });
     setMessageCenterData(payload.data ?? {});
-    await loadLandlordTickets();
     renderMessageCenter();
 }
 async function loadAutomaticMessageRules(buildingId = state.selectedMessageBuildingId) {
@@ -10860,7 +10867,7 @@ dashboardActionButtons.forEach((button) => {
                 scrollToLandlordSection("applications-section");
                 break;
             case "issues":
-                setActiveLandlordView("messages");
+                setActiveLandlordView("followup");
                 scrollToLandlordSection("overview-issues-section");
                 break;
             case "add-tenant":
@@ -13705,10 +13712,6 @@ messagePhoneNumberEl?.addEventListener("input", updateMessageCenterRecipientFiel
 messageBuildingSelectEl?.addEventListener("change", () => {
     state.selectedMessageBuildingId = String(messageBuildingSelectEl.value || "").trim();
     updateMessageCenterRecipientFields();
-    state.selectedTicketBuildingId = state.selectedMessageBuildingId;
-    if (landlordTicketBuildingSelectEl instanceof HTMLSelectElement) {
-        landlordTicketBuildingSelectEl.value = state.selectedMessageBuildingId;
-    }
     void loadMessageCenter().catch((error) => {
         handleLandlordError(error, "Unable to refresh messages.");
     });

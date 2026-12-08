@@ -1,4 +1,4 @@
-import { applyDocumentBranding, getResidentProfileTitle, getResidentShellBrand } from "./portal-branding.js?v=9b283694b2";
+import { applyDocumentBranding, getResidentProfileTitle, getResidentShellBrand } from "./portal-branding.js?v=45c0f73cd0";
 import { notifyError, notifyStatus } from "./notifications.js?v=62acc56b74";
 import { createUploadedImageGallery, renderSelectedImagePreviews, uploadImageFiles, validateImageFiles } from "./media-upload.js?v=549f6d7675";
 const RESIDENT_SW_URL = "/resident-sw.js?v=c3d081b975";

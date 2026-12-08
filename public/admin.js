@@ -1,4 +1,3 @@
-import { initPasswordVisibilityToggles } from "./password-visibility.js?v=29790de3d5";
 import { initResponsiveTables } from "./mobile-table.js?v=3e39d752dc";
 import { notifyError, notifyStatus } from "./notifications.js?v=62acc56b74";
 const authStatusEl = document.getElementById("auth-status");
@@ -474,7 +473,7 @@ function renderLandlordAccessRequests(requests) {
         landlordAccessBodyEl.append(row);
     });
 }
-async function submitPasswordRecoveryDecision(requestId, action, temporaryPassword, note) {
+async function submitPasswordRecoveryDecision(requestId, action, note) {
     await requestJson(`/api/admin/auth/resident/password-recovery-requests/${encodeURIComponent(requestId)}`, {
         method: "PATCH",
         headers: {
@@ -482,12 +481,17 @@ async function submitPasswordRecoveryDecision(requestId, action, temporaryPasswo
         },
         body: JSON.stringify({
             action,
-            temporaryPassword: temporaryPassword || undefined,
             note: note || undefined
         })
     });
 }
-async function submitAccountPasswordRecoveryDecision(requestId, action, temporaryPassword, note) {
+async function sendResidentPasswordResetInstructions(requestId) {
+    return requestJson(`/api/admin/auth/resident/password-recovery-requests/${encodeURIComponent(requestId)}/send-instructions`, { method: "POST" });
+}
+async function sendAccountPasswordResetInstructions(requestId) {
+    return requestJson(`/api/admin/auth/account/password-recovery-requests/${encodeURIComponent(requestId)}/send-instructions`, { method: "POST" });
+}
+async function submitAccountPasswordRecoveryDecision(requestId, action, note) {
     await requestJson(`/api/admin/auth/account/password-recovery-requests/${encodeURIComponent(requestId)}`, {
         method: "PATCH",
         headers: {
@@ -495,7 +499,6 @@ async function submitAccountPasswordRecoveryDecision(requestId, action, temporar
         },
         body: JSON.stringify({
             action,
-            temporaryPassword: temporaryPassword || undefined,
             note: note || undefined
         })
     });
@@ -520,50 +523,55 @@ function renderPasswordRecoveryRequests(requests) {
         <td>${escapeHtml(getBuildingDisplayNameById(request.buildingId))}</td>
         <td>${escapeHtml(request.houseNumber)}</td>
         <td>${escapeHtml(request.phoneMask ?? request.phoneNumber)}</td>
-        <td><strong>${escapeHtml(request.status)}</strong></td>
+        <td><strong>${escapeHtml(request.status === "approved" ? "reviewed" : request.status)}</strong></td>
         <td>${escapeHtml(residentNote)}</td>
         <td class="admin-review-cell">
           <div class="admin-review-layout admin-review-layout-reset">
-            <input data-action="temporary-password" type="password" minlength="8" maxlength="128" placeholder="Temp password" />
             <input data-action="note" type="text" maxlength="500" placeholder="Admin note (optional)" />
             <div class="decision-actions">
-              <button data-action="approve" type="button">Issue Reset</button>
+              <button data-action="send-instructions" type="button">Send Instructions</button>
+              <button data-action="review" type="button">Mark Reviewed</button>
               <button data-action="reject" type="button">Reject</button>
             </div>
           </div>
         </td>
       `;
-            const tempPasswordInput = row.querySelector('input[data-action="temporary-password"]');
             const noteInput = row.querySelector('input[data-action="note"]');
-            const approveButton = row.querySelector('button[data-action="approve"]');
+            const sendInstructionsButton = row.querySelector('button[data-action="send-instructions"]');
+            const reviewButton = row.querySelector('button[data-action="review"]');
             const rejectButton = row.querySelector('button[data-action="reject"]');
+            sendInstructionsButton.addEventListener("click", () => {
+                clearError();
+                sendInstructionsButton.disabled = true;
+                void sendResidentPasswordResetInstructions(request.id)
+                    .then(async () => {
+                    setStatus(`Reset instructions sent to ${request.phoneMask ?? "the resident"}.`);
+                    await loadPasswordRecoveryRequests();
+                })
+                    .catch((error) => handleAdminError(error, "Failed to send reset instructions."))
+                    .finally(() => { sendInstructionsButton.disabled = false; });
+            });
             const handleDecision = (action) => {
                 clearError();
-                approveButton.disabled = true;
+                reviewButton.disabled = true;
                 rejectButton.disabled = true;
                 void (async () => {
                     try {
-                        const temporaryPassword = tempPasswordInput instanceof HTMLInputElement
-                            ? tempPasswordInput.value.trim()
-                            : "";
-                        if (action === "approve" && temporaryPassword.length < 8) {
-                            throw new Error("Temporary password must be at least 8 characters.");
-                        }
-                        await submitPasswordRecoveryDecision(request.id, action, temporaryPassword, noteInput instanceof HTMLInputElement ? noteInput.value.trim() : "");
-                        setStatus(`Resident recovery ${request.id.slice(0, 8)} ${action === "approve" ? "approved" : "rejected"}.`);
+                        await submitPasswordRecoveryDecision(request.id, action, noteInput instanceof HTMLInputElement ? noteInput.value.trim() : "");
+                        setStatus(`Resident recovery ${request.id.slice(0, 8)} ${action === "review" ? "marked reviewed" : "rejected"}.`);
                         await Promise.all([loadOverview(), loadPasswordRecoveryRequests()]);
                     }
                     catch (error) {
                         handleAdminError(error, "Failed to review password recovery request.");
                     }
                     finally {
-                        approveButton.disabled = false;
+                        reviewButton.disabled = false;
                         rejectButton.disabled = false;
                     }
                 })();
             };
-            approveButton.addEventListener("click", () => {
-                handleDecision("approve");
+            reviewButton.addEventListener("click", () => {
+                handleDecision("review");
             });
             rejectButton.addEventListener("click", () => {
                 handleDecision("reject");
@@ -575,14 +583,13 @@ function renderPasswordRecoveryRequests(requests) {
         <td>${escapeHtml(getBuildingDisplayNameById(request.buildingId))}</td>
         <td>${escapeHtml(request.houseNumber)}</td>
         <td>${escapeHtml(request.phoneMask ?? request.phoneNumber)}</td>
-        <td><strong>${escapeHtml(request.status)}</strong></td>
+        <td><strong>${escapeHtml(request.status === "approved" ? "reviewed" : request.status)}</strong></td>
         <td>${escapeHtml(residentNote)}</td>
         <td>${escapeHtml(reviewedAt)}<br /><small>${escapeHtml(reviewedBy)}</small></td>
       `;
         }
         passwordRecoveryBodyEl.append(row);
     });
-    initPasswordVisibilityToggles(passwordRecoveryBodyEl);
 }
 function renderAccountPasswordRecoveryRequests(requests) {
     if (!(accountPasswordRecoveryBodyEl instanceof HTMLElement)) {
@@ -607,50 +614,55 @@ function renderAccountPasswordRecoveryRequests(requests) {
         <td>${escapeHtml(request.fullName)}</td>
         <td>${escapeHtml(request.role)}</td>
         <td>${escapeHtml(identifier)}</td>
-        <td><strong>${escapeHtml(request.status)}</strong></td>
+        <td><strong>${escapeHtml(request.status === "approved" ? "reviewed" : request.status)}</strong></td>
         <td>${escapeHtml(accountNote)}</td>
         <td class="admin-review-cell">
           <div class="admin-review-layout admin-review-layout-reset">
-            <input data-action="temporary-password" type="password" minlength="8" maxlength="128" placeholder="Temp password" />
             <input data-action="note" type="text" maxlength="500" placeholder="Admin note (optional)" />
             <div class="decision-actions">
-              <button data-action="approve" type="button">Issue Reset</button>
+              <button data-action="send-instructions" type="button">Send Instructions</button>
+              <button data-action="review" type="button">Mark Reviewed</button>
               <button data-action="reject" type="button">Reject</button>
             </div>
           </div>
         </td>
       `;
-            const tempPasswordInput = row.querySelector('input[data-action="temporary-password"]');
             const noteInput = row.querySelector('input[data-action="note"]');
-            const approveButton = row.querySelector('button[data-action="approve"]');
+            const sendInstructionsButton = row.querySelector('button[data-action="send-instructions"]');
+            const reviewButton = row.querySelector('button[data-action="review"]');
             const rejectButton = row.querySelector('button[data-action="reject"]');
+            sendInstructionsButton.addEventListener("click", () => {
+                clearError();
+                sendInstructionsButton.disabled = true;
+                void sendAccountPasswordResetInstructions(request.id)
+                    .then(async () => {
+                    setStatus(`Reset instructions sent to ${identifier}.`);
+                    await loadAccountPasswordRecoveryRequests();
+                })
+                    .catch((error) => handleAdminError(error, "Failed to send reset instructions."))
+                    .finally(() => { sendInstructionsButton.disabled = false; });
+            });
             const handleDecision = (action) => {
                 clearError();
-                approveButton.disabled = true;
+                reviewButton.disabled = true;
                 rejectButton.disabled = true;
                 void (async () => {
                     try {
-                        const temporaryPassword = tempPasswordInput instanceof HTMLInputElement
-                            ? tempPasswordInput.value.trim()
-                            : "";
-                        if (action === "approve" && temporaryPassword.length < 8) {
-                            throw new Error("Temporary password must be at least 8 characters.");
-                        }
-                        await submitAccountPasswordRecoveryDecision(request.id, action, temporaryPassword, noteInput instanceof HTMLInputElement ? noteInput.value.trim() : "");
-                        setStatus(`Account recovery ${request.id.slice(0, 8)} ${action === "approve" ? "approved" : "rejected"}.`);
+                        await submitAccountPasswordRecoveryDecision(request.id, action, noteInput instanceof HTMLInputElement ? noteInput.value.trim() : "");
+                        setStatus(`Account recovery ${request.id.slice(0, 8)} ${action === "review" ? "marked reviewed" : "rejected"}.`);
                         await Promise.all([loadOverview(), loadAccountPasswordRecoveryRequests()]);
                     }
                     catch (error) {
                         handleAdminError(error, "Failed to review account recovery request.");
                     }
                     finally {
-                        approveButton.disabled = false;
+                        reviewButton.disabled = false;
                         rejectButton.disabled = false;
                     }
                 })();
             };
-            approveButton.addEventListener("click", () => {
-                handleDecision("approve");
+            reviewButton.addEventListener("click", () => {
+                handleDecision("review");
             });
             rejectButton.addEventListener("click", () => {
                 handleDecision("reject");
@@ -662,14 +674,13 @@ function renderAccountPasswordRecoveryRequests(requests) {
         <td>${escapeHtml(request.fullName)}</td>
         <td>${escapeHtml(request.role)}</td>
         <td>${escapeHtml(identifier)}</td>
-        <td><strong>${escapeHtml(request.status)}</strong></td>
+        <td><strong>${escapeHtml(request.status === "approved" ? "reviewed" : request.status)}</strong></td>
         <td>${escapeHtml(accountNote)}</td>
         <td>${escapeHtml(reviewedAt)}<br /><small>${escapeHtml(reviewedBy)}</small></td>
       `;
         }
         accountPasswordRecoveryBodyEl.append(row);
     });
-    initPasswordVisibilityToggles(accountPasswordRecoveryBodyEl);
 }
 function deriveLandlordPortfolios(buildings) {
     const portfolios = new Map();

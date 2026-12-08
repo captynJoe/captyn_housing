@@ -1,4 +1,4 @@
-import { applyDocumentBranding, getLandlordPortalTitle, getLandlordShellBrand } from "./portal-branding.js?v=9b283694b2";
+import { applyDocumentBranding, getLandlordPortalTitle, getLandlordShellBrand } from "./portal-branding.js?v=45c0f73cd0";
 import { notifyError, notifyStatus } from "./notifications.js?v=62acc56b74";
 import { askHouseBalanceDecision } from "./choice-dialog.js?v=51d74556a7";
 import { createUploadedImageGallery, renderSelectedImagePreviews, uploadImageFiles, validateImageFiles } from "./media-upload.js?v=549f6d7675";

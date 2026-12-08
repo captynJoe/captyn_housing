@@ -15,6 +15,7 @@ type ResidentVerificationStatus = "verified" | "pending_review" | "rejected";
 interface ResidentNotificationRecipient {
   userId: string;
   phoneNumber?: string;
+  buildingName?: string;
   verificationStatus?: ResidentVerificationStatus;
 }
 
@@ -138,18 +139,18 @@ const RESIDENT_PORTAL_URL = "https://housing.captyn.shop";
 const RESIDENT_PORTAL_SUFFIX = ` ${RESIDENT_PORTAL_URL}`;
 const RESIDENT_SMS_MAX_LENGTH = 160;
 
-function buildSmsBody(notification: UserNotification): string {
-  const title = String(notification.title ?? "").trim();
-  const message = String(notification.message ?? "").trim();
-  const body = title ? `${title}: ${message}` : message;
+function buildSmsBody(notification: UserNotification, buildingName?: string): string {
+  const heading = String(buildingName ?? "").replace(/\s+/g, " ").trim();
+  const message = String(notification.message ?? "").replace(/\s+/g, " ").trim();
+  const body = [heading, message].filter(Boolean).join(" ");
   const maxBodyLength = RESIDENT_SMS_MAX_LENGTH - RESIDENT_PORTAL_SUFFIX.length;
   if (body.length <= maxBodyLength) {
     return `${body}${RESIDENT_PORTAL_SUFFIX}`;
   }
 
-  const titlePrefix = title ? `${title}: ` : "";
-  const messageLength = Math.max(0, maxBodyLength - titlePrefix.length - 3);
-  return `${titlePrefix}${message.slice(0, messageLength).trimEnd()}...${RESIDENT_PORTAL_SUFFIX}`;
+  const headingPrefix = heading ? `${heading} ` : "";
+  const messageLength = Math.max(0, maxBodyLength - headingPrefix.length - 3);
+  return `${headingPrefix}${message.slice(0, messageLength).trimEnd()}...${RESIDENT_PORTAL_SUFFIX}`;
 }
 
 export class NotificationDeliveryService {
@@ -301,7 +302,7 @@ export class NotificationDeliveryService {
       }
 
       try {
-        const message = buildSmsBody(notification);
+        const message = buildSmsBody(notification, recipient.buildingName);
         await this.options.smsNotificationService.send({
           to: recipient.phoneNumber,
           message,
@@ -331,7 +332,7 @@ export class NotificationDeliveryService {
           recipientPhone: recipient.phoneNumber,
           buildingId: notification.buildingId,
           houseNumber: notification.houseNumber,
-          body: buildSmsBody(notification),
+          body: buildSmsBody(notification, recipient.buildingName),
           tag: notification.dedupeKey,
           error: error instanceof Error ? error.message : "SMS delivery failed."
         });

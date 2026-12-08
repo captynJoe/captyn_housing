@@ -303,6 +303,11 @@ export const landlordMessageSendSchema = z
     }
   });
 
+export const landlordMessageDraftUpdateSchema = z.object({
+  title: z.preprocess(emptyStringToUndefined, nonEmptyString.max(48).optional()),
+  message: nonEmptyString.max(160)
+});
+
 export const landlordAutomaticMessageRulesUpdateSchema = z
   .object({
     buildingId: nonEmptyString.max(120),
@@ -639,7 +644,8 @@ export const residentPasswordSetupSchema = z
 export const residentAccessCodeRequestSchema = z.object({
   buildingId: nonEmptyString.max(120),
   houseNumber: nonEmptyString.max(24),
-  phoneNumber: kenyaPhoneSchema
+  phoneNumber: kenyaPhoneSchema,
+  purpose: z.enum(["phone_verification", "password_reset"]).optional()
 });
 
 export const residentAccessCodeVerifySchema = residentAccessCodeRequestSchema.extend({
@@ -686,13 +692,6 @@ export const accountChangePasswordSchema = z
       });
     }
   });
-
-export const residentAdminPasswordResetSchema = z.object({
-  buildingId: nonEmptyString,
-  houseNumber: nonEmptyString.max(24),
-  phoneNumber: kenyaPhoneSchema,
-  temporaryPassword: z.string().min(8).max(128)
-});
 
 export const landlordDirectTenantCreateSchema = z.object({
   buildingId: nonEmptyString.max(120),
@@ -747,20 +746,16 @@ export const accountPasswordRecoveryRequestSchema = z.object({
   note: z.string().trim().max(280).optional()
 });
 
+export const accountPasswordRecoveryVerifySchema = z.object({
+  identifier: z.string().trim().min(3).max(160),
+  code: z.string().trim().regex(/^\d{6}$/),
+  newPassword: z.string().min(8).max(128)
+});
+
 export const residentPasswordRecoveryReviewSchema = z
   .object({
-    action: z.enum(["approve", "reject"]),
-    temporaryPassword: z.string().min(8).max(128).optional(),
+    action: z.enum(["review", "reject"]),
     note: z.string().trim().max(500).optional()
-  })
-  .superRefine((value, context) => {
-    if (value.action === "approve" && !value.temporaryPassword) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["temporaryPassword"],
-        message: "Temporary password is required when approving a reset request."
-      });
-    }
   });
 
 export const adminLoginSchema = z
@@ -977,6 +972,14 @@ export const tenantAgreementUpsertSchema = z
       context.addIssue({ code: z.ZodIssueCode.custom, path: ["utilityDepositPaidKsh"], message: "Utility deposit paid cannot be more than the agreed utility deposit amount." });
     }
   });
+
+export const landlordResidentPhoneUpdateSchema = z.object({
+  phoneNumber: kenyaPhoneSchema
+});
+
+export const landlordHousePaymentDayUpdateSchema = z.object({
+  paymentDueDay: z.number().int().min(1).max(31)
+});
 
 export const landlordTenantAgreementDraftSaveSchema = z
   .object({
@@ -1675,14 +1678,14 @@ export type ResidentChangePasswordInput = z.infer<
 export type AccountChangePasswordInput = z.infer<
   typeof accountChangePasswordSchema
 >;
-export type ResidentAdminPasswordResetInput = z.infer<
-  typeof residentAdminPasswordResetSchema
->;
 export type ResidentPasswordRecoveryRequestInput = z.infer<
   typeof residentPasswordRecoveryRequestSchema
 >;
 export type AccountPasswordRecoveryRequestInput = z.infer<
   typeof accountPasswordRecoveryRequestSchema
+>;
+export type AccountPasswordRecoveryVerifyInput = z.infer<
+  typeof accountPasswordRecoveryVerifySchema
 >;
 export type ResidentPasswordRecoveryReviewInput = z.infer<
   typeof residentPasswordRecoveryReviewSchema

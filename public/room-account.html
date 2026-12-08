@@ -11,7 +11,7 @@
       rel="stylesheet"
     />
     <link rel="stylesheet" href="/admin.css?v=044c9c08af" />
-    <link rel="stylesheet" href="/landlord.css?v=adfa854d12" />
+    <link rel="stylesheet" href="/landlord.css?v=08e8d64a8c" />
     <script src="/captyn-theme.js?v=6944e37fb6"></script>
     <link rel="stylesheet" href="/captyn-theme.css?v=d9fd4fe626" />
   </head>
@@ -51,6 +51,39 @@
           <div class="metric-card"><p>Utility Balance</p><strong id="room-metric-current-utility">-</strong></div>
           <div class="metric-card"><p>Next Due</p><strong id="room-metric-next-due">-</strong></div>
         </div>
+      </section>
+
+      <section class="panel wide-panel room-account-phone-panel">
+        <div class="panel-head">
+          <div>
+            <h2>Resident phone number</h2>
+            <p class="status-text">This is the number used for payment receipts, reminders, verification codes, and password recovery.</p>
+          </div>
+        </div>
+        <form id="room-resident-phone-form" class="room-management-form">
+          <div class="room-management-fields">
+            <label>Phone number<input name="phoneNumber" type="tel" inputmode="tel" autocomplete="tel" placeholder="07... or +254..." required /></label>
+          </div>
+          <p id="room-resident-phone-status" class="status-text" aria-live="polite"></p>
+          <div class="action-row"><button id="room-resident-phone-submit" type="submit">Update resident number</button></div>
+        </form>
+      </section>
+
+      <section class="panel wide-panel room-account-payment-day-panel">
+        <div class="panel-head">
+          <div>
+            <h2>Rent payment day</h2>
+            <p class="status-text">Set the day of each month rent is due. When it changes, the tenant gets an SMS with the date; scheduled reminders continue before the due day.</p>
+          </div>
+        </div>
+        <form id="room-payment-day-form" class="room-management-form">
+          <div class="room-management-fields">
+            <label>Rent is due on day<input name="paymentDueDay" type="number" min="1" max="31" step="1" inputmode="numeric" placeholder="Building default" required /></label>
+          </div>
+          <button id="room-rent-due-day-default-action" type="button" class="room-default-helper hidden">Set building default</button>
+          <p id="room-payment-day-status" class="status-text" aria-live="polite"></p>
+          <div class="action-row"><button id="room-payment-day-submit" type="submit">Save rent payment day</button></div>
+        </form>
       </section>
 
       <section class="panel wide-panel room-account-actions-panel">
@@ -210,24 +243,7 @@
                 Due Date
                 <input name="dueDate" type="date" required />
               </label>
-              <label>
-                Due Day
-                <input
-                  name="paymentDueDay"
-                  type="number"
-                  min="1"
-                  max="31"
-                  step="1"
-                  placeholder="Set"
-                />
-                <button
-                  id="room-rent-due-day-default-action"
-                  type="button"
-                  class="room-default-helper hidden"
-                >
-                  Set building default
-                </button>
-              </label>
+              <input name="paymentDueDay" type="hidden" />
               <label>
                 Grace Days
                 <input
@@ -524,6 +540,6 @@
       </div>
     </section>
 
-    <script type="module" src="/room-account.js?v=35361ce983"></script>
+    <script type="module" src="/room-account.js?v=42c98e51f9"></script>
   </body>
 </html>

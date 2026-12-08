@@ -11,7 +11,7 @@
       rel="stylesheet"
     />
     <link rel="stylesheet" href="/admin.css?v=044c9c08af" />
-    <link rel="stylesheet" href="/landlord.css?v=adfa854d12" />
+    <link rel="stylesheet" href="/landlord.css?v=08e8d64a8c" />
     <script src="/captyn-theme.js?v=6944e37fb6"></script>
     <link rel="stylesheet" href="/captyn-theme.css?v=d9fd4fe626" />
     <link rel="stylesheet" href="/landlord-shell.css?v=7b295db5f2" />
@@ -1697,6 +1697,8 @@
             </label>
             <div class="message-center-compose-actions">
               <span id="message-character-count" class="status-text">0/160</span>
+              <button id="message-draft-btn" type="button" class="ghost-btn">Save Draft</button>
+              <button id="message-draft-cancel-btn" type="button" class="ghost-btn hidden">Stop Editing Draft</button>
               <button id="message-send-btn" type="submit">Send SMS</button>
             </div>
           </form>
@@ -1712,6 +1714,7 @@
                   <th>Message</th>
                   <th>Sender</th>
                   <th>Provider</th>
+                  <th>Actions</th>
                 </tr>
               </thead>
               <tbody id="messages-body"></tbody>
@@ -2437,6 +2440,6 @@
       <section id="landlord-error" class="error-box hidden"></section>
     </main>
 
-    <script type="module" src="/landlord.js?v=ea5d341f58"></script>
+    <script type="module" src="/landlord.js?v=52ec2e695e"></script>
   </body>
 </html>

@@ -15,7 +15,6 @@ import type {
   LandlordDecisionInput,
   OwnerStaffCreateInput,
   OwnerStaffDisableInput,
-  ResidentAdminPasswordResetInput,
   ResidentChangePasswordInput,
   ResidentPasswordSetupInput,
   ResidentPhoneLoginInput,
@@ -889,44 +888,6 @@ export class UserAccountService {
     };
   }
 
-  async resetResidentPasswordByTenancy(input: ResidentAdminPasswordResetInput) {
-    await this.purgeExpiredSessions();
-
-    const phone = normalizeKenyaPhone(input.phoneNumber);
-    const houseNumber = normalizeHouseNumber(input.houseNumber);
-    const tenancy = await this.findActiveTenancyByHouseAndPhone({
-      buildingId: input.buildingId,
-      houseNumber,
-      phoneNumber: phone
-    });
-
-    if (!tenancy) {
-      throw new Error("TENANCY_NOT_FOUND");
-    }
-
-    const user = await this.prisma.housingUser.update({
-      where: { id: tenancy.user.id },
-      data: {
-        passwordHash: hashPassword(input.temporaryPassword),
-        requirePasswordChange: true
-      }
-    });
-
-    await this.prisma.userSession.updateMany({
-      where: { userId: user.id, revokedAt: null },
-      data: { revokedAt: new Date() }
-    });
-
-    return {
-      userId: user.id,
-      fullName: user.fullName,
-      phone: user.phone,
-      buildingId: input.buildingId,
-      houseNumber,
-      resetAt: new Date().toISOString()
-    };
-  }
-
   async createResidentAccessChallenge(input: {
     buildingId: string;
     houseNumber: string;
@@ -980,6 +941,7 @@ export class UserAccountService {
     return {
       id: challenge.id,
       code,
+      userId: tenancy.user.id,
       phoneNumber: tenancy.user.phone,
       fullName: tenancy.user.fullName,
       expiresAt: expiresAt.toISOString()
@@ -1129,9 +1091,9 @@ export class UserAccountService {
     };
   }
 
-  async resetPasswordByUserId(input: {
+  async setPasswordByUserId(input: {
     userId: string;
-    temporaryPassword: string;
+    password: string;
     requirePasswordChange?: boolean;
   }) {
     await this.purgeExpiredSessions();
@@ -1165,7 +1127,7 @@ export class UserAccountService {
     const user = await this.prisma.housingUser.update({
       where: { id: existing.id },
       data: {
-        passwordHash: hashPassword(input.temporaryPassword),
+        passwordHash: hashPassword(input.password),
         requirePasswordChange
       },
       select: {
@@ -2665,6 +2627,42 @@ export class UserAccountService {
       },
       agreement: agreement ? mapTenantAgreement(agreement) : null
     };
+  }
+
+  async updateActiveTenantPhone(input: {
+    buildingId: string;
+    houseNumber: string;
+    phoneNumber: string;
+  }) {
+    const houseNumber = normalizeHouseNumber(input.houseNumber);
+    const phoneNumber = normalizeKenyaPhone(input.phoneNumber);
+    return this.prisma.$transaction(async (tx) => {
+      const tenancy = await tx.tenancy.findFirst({
+        where: {
+          buildingId: input.buildingId,
+          active: true,
+          unit: { houseNumber, isActive: true }
+        },
+        select: { id: true, userId: true, user: { select: { id: true, phone: true } } },
+        orderBy: { createdAt: "desc" }
+      });
+      if (!tenancy) throw new Error("ACTIVE_TENANT_NOT_FOUND");
+
+      const existing = await tx.housingUser.findUnique({
+        where: { phone: phoneNumber },
+        select: { id: true }
+      });
+      if (existing && existing.id !== tenancy.userId) throw new Error("PHONE_ALREADY_EXISTS");
+
+      const updated = await tx.housingUser.update({
+        where: { id: tenancy.userId },
+        data: { phone: phoneNumber },
+        select: { id: true, phone: true }
+      });
+      await tx.userSession.deleteMany({ where: { userId: tenancy.userId } });
+      await tx.residentAccessChallenge.deleteMany({ where: { userId: tenancy.userId } });
+      return { tenancyId: tenancy.id, userId: updated.id, phoneNumber: updated.phone };
+    });
   }
 
   async adjustActiveTenantDepositPaid(input: {

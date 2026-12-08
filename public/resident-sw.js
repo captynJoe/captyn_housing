@@ -8,7 +8,7 @@ const APP_ASSETS = [
     LANDLORD_SHELL_URL,
     "/users.css?v=2501da8bb1",
     "/user.css?v=a915007ac6",
-    "/landlord.css?v=adfa854d12",
+    "/landlord.css?v=9b02c6ea1e",
     "/captyn-theme.css?v=d9fd4fe626",
     "/captyn-theme.js?v=6944e37fb6",
     "/resident-app/assets/resident.css?v=9a725446e1",

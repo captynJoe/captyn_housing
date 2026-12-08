@@ -27,8 +27,12 @@ const messageRulePaymentReceiptsEl = document.getElementById("message-rule-payme
 const messageRuleRentRemindersEl = document.getElementById("message-rule-rent-reminders");
 const messageRuleUtilityRemindersEl = document.getElementById("message-rule-utility-reminders");
 const messageRuleOverdueNoticesEl = document.getElementById("message-rule-overdue-notices");
+const messageRuleLateFeesEl = document.getElementById("message-rule-late-fees");
+const messageRuleMeterReadingsEl = document.getElementById("message-rule-meter-readings");
 const messageRulesSaveBtnEl = document.getElementById("message-rules-save-btn");
 const messageCenterFormEl = document.getElementById("message-center-form");
+const messageTemplateSelectEl = document.getElementById("message-template-select");
+const messageRecipientSummaryEl = document.getElementById("message-recipient-summary");
 const messageRecipientScopeEl = document.getElementById("message-recipient-scope");
 const messageBuildingFieldEl = document.getElementById("message-building-field");
 const messageBuildingSelectEl = document.getElementById("message-building-select");
@@ -40,6 +44,8 @@ const messageTitleEl = document.getElementById("message-title");
 const messageBodyEl = document.getElementById("message-body");
 const messageCharacterCountEl = document.getElementById("message-character-count");
 const messageSendBtnEl = document.getElementById("message-send-btn");
+const messageDraftBtnEl = document.getElementById("message-draft-btn");
+const messageDraftCancelBtnEl = document.getElementById("message-draft-cancel-btn");
 const messagesBodyEl = document.getElementById("messages-body");
 const refreshMessagesBtnEl = document.getElementById("refresh-messages");
 const refreshAllBtnEl = document.getElementById("refresh-all-btn");
@@ -170,6 +176,13 @@ const closeCreateBuildingDrawerBtnEl = document.getElementById("close-create-bui
 const closeBuildingDrawerBtnEl = document.getElementById("close-building-drawer-btn");
 const buildingDrawerEl = document.getElementById("building-drawer");
 const buildingDrawerBackdropEl = document.getElementById("building-drawer-backdrop");
+const editBuildingDrawerEl = document.getElementById("edit-building-drawer");
+const closeEditBuildingDrawerBtnEl = document.getElementById("close-edit-building-drawer-btn");
+const editBuildingFormEl = document.getElementById("edit-building-form");
+const editBuildingNameEl = document.getElementById("edit-building-name");
+const editBuildingCountyEl = document.getElementById("edit-building-county");
+const editBuildingAddressEl = document.getElementById("edit-building-address");
+let editBuildingId = "";
 const residentDrawerEl = document.getElementById("resident-drawer");
 const residentDrawerBackdropEl = document.getElementById("resident-drawer-backdrop");
 const residentDrawerBodyEl = document.getElementById("resident-drawer-body");
@@ -226,6 +239,14 @@ const buildingPhotoFormEl = document.getElementById("building-photo-form");
 const buildingPhotoBuildingSelectEl = document.getElementById("building-photo-building-select");
 const buildingPhotoFileEl = document.getElementById("building-photo-file");
 const buildingPhotoPreviewEl = document.getElementById("building-photo-preview");
+const leaseDocumentCardEl = document.getElementById("lease-document-card");
+const leaseDocumentFormEl = document.getElementById("lease-document-form");
+const leaseDocumentBuildingSelectEl = document.getElementById("lease-document-building-select");
+const leaseDocumentFileEl = document.getElementById("lease-document-file");
+const leaseDocumentCurrentEl = document.getElementById("lease-document-current");
+const leaseDocumentLinkEl = document.getElementById("lease-document-link");
+const leaseDocumentRemoveEl = document.getElementById("lease-document-remove");
+let leaseDocumentLoadedFor = "";
 const ownerStaffManagementPanelEl = document.getElementById("owner-staff-management-panel");
 const ownerStaffSummaryEl = document.getElementById("owner-staff-summary");
 const ownerStaffFormEl = document.getElementById("owner-staff-form");
@@ -571,6 +592,7 @@ const state = {
     ownerNotificationsUnreadCount: 0,
     ownerNotificationsOpen: false,
     messages: [],
+    messageDraftId: "",
     messageCenterSms: {
         enabled: false,
         provider: "",
@@ -583,6 +605,8 @@ const state = {
         rentRemindersEnabled: true,
         utilityRemindersEnabled: true,
         overdueNoticesEnabled: true,
+        lateFeeNoticesEnabled: true,
+        meterReadingReceiptsEnabled: true,
         updatedAt: ""
     },
     selectedMessageBuildingId: "",
@@ -1039,6 +1063,12 @@ function setAutomaticMessageRules(rules = {}) {
         overdueNoticesEnabled: typeof rules.overdueNoticesEnabled === "boolean"
             ? rules.overdueNoticesEnabled
             : true,
+        lateFeeNoticesEnabled: typeof rules.lateFeeNoticesEnabled === "boolean"
+            ? rules.lateFeeNoticesEnabled
+            : true,
+        meterReadingReceiptsEnabled: typeof rules.meterReadingReceiptsEnabled === "boolean"
+            ? rules.meterReadingReceiptsEnabled
+            : true,
         updatedAt: String(rules.updatedAt ?? "")
     };
 }
@@ -1090,7 +1120,9 @@ function renderAutomaticMessageRules() {
         [messageRulePaymentReceiptsEl, rules.paymentReceiptsEnabled],
         [messageRuleRentRemindersEl, rules.rentRemindersEnabled],
         [messageRuleUtilityRemindersEl, rules.utilityRemindersEnabled],
-        [messageRuleOverdueNoticesEl, rules.overdueNoticesEnabled]
+        [messageRuleOverdueNoticesEl, rules.overdueNoticesEnabled],
+        [messageRuleLateFeesEl, rules.lateFeeNoticesEnabled],
+        [messageRuleMeterReadingsEl, rules.meterReadingReceiptsEnabled]
     ];
     pairs.forEach(([element, checked]) => {
         if (element instanceof HTMLInputElement) {
@@ -1101,6 +1133,45 @@ function renderAutomaticMessageRules() {
     if (messageRulesSaveBtnEl instanceof HTMLButtonElement) {
         messageRulesSaveBtnEl.disabled = disabled;
     }
+}
+const MESSAGE_TEMPLATES = {
+    rent_reminder: {
+        title: "Rent reminder",
+        body: "Rent can be paid by day 5; the 5-day grace period ends on day 10. Check your exact balance and dates: https://housing.captyn.shop"
+    },
+    payment_received: {
+        title: "Payment received",
+        body: "Your payment is recorded. View your updated account: https://housing.captyn.shop"
+    },
+    utility_reminder: {
+        title: "Utility bill reminder",
+        body: "Your utility bill is ready. View amount and due date: https://housing.captyn.shop"
+    },
+    meter_reading: {
+        title: "Meter reading update",
+        body: "Your reading is recorded. View reading and bill: https://housing.captyn.shop"
+    },
+    late_fee: {
+        title: "Late fee notice",
+        body: "A late fee was applied. View your updated rent balance: https://housing.captyn.shop"
+    },
+    maintenance: {
+        title: "Maintenance update",
+        body: "View the maintenance update in your resident account: https://housing.captyn.shop"
+    }
+};
+function applyMessageTemplate() {
+    const templateKey = String(messageTemplateSelectEl?.value || "");
+    const template = Object.prototype.hasOwnProperty.call(MESSAGE_TEMPLATES, templateKey)
+        ? MESSAGE_TEMPLATES[templateKey]
+        : null;
+    if (!template)
+        return;
+    if (messageTitleEl instanceof HTMLInputElement)
+        messageTitleEl.value = template.title;
+    if (messageBodyEl instanceof HTMLTextAreaElement)
+        messageBodyEl.value = template.body;
+    updateMessageCharacterCount();
 }
 function updateMessageCenterRecipientFields() {
     const scope = String(messageRecipientScopeEl?.value || "room");
@@ -1124,6 +1195,16 @@ function updateMessageCenterRecipientFields() {
     if (messagePhoneNumberEl instanceof HTMLInputElement) {
         messagePhoneNumberEl.required = nextScope === "phone";
     }
+    if (messageRecipientSummaryEl instanceof HTMLElement) {
+        const buildingName = getBuildingDisplayNameById(String(messageBuildingSelectEl?.value || state.selectedMessageBuildingId || ""), "the selected building");
+        const houseNumber = String(messageHouseNumberEl?.value || "").trim();
+        const phoneNumber = String(messagePhoneNumberEl?.value || "").trim();
+        messageRecipientSummaryEl.textContent = nextScope === "building"
+            ? `This sends to all active tenants in ${buildingName}.`
+            : nextScope === "phone"
+                ? (phoneNumber ? `This sends to ${phoneNumber}.` : "Enter the phone number that should receive this SMS.")
+                : (houseNumber ? `This sends to the active resident in House ${houseNumber} at ${buildingName}.` : `This sends to one house in ${buildingName}. Enter a house number.`);
+    }
 }
 function updateMessageCharacterCount() {
     if (!(messageCharacterCountEl instanceof HTMLElement)) {
@@ -1132,26 +1213,53 @@ function updateMessageCharacterCount() {
     const title = String(messageTitleEl?.value ?? "").trim();
     const body = String(messageBodyEl?.value ?? "").trim();
     const length = title ? `${title}: ${body}`.length : body.length;
+    const overLimit = length > 160;
     messageCharacterCountEl.textContent = `${length}/160`;
+    messageCharacterCountEl.classList.toggle("is-over-limit", overLimit);
+    if (messageSendBtnEl instanceof HTMLButtonElement) {
+        messageSendBtnEl.disabled = !state.messageCenterSms?.enabled || state.buildings.length === 0 || !body || overLimit;
+    }
 }
 function renderMessageCenter() {
     renderMessageCenterBuildingOptions();
     updateMessageCenterRecipientFields();
+    const editingDraft = Boolean(state.messageDraftId);
+    [messageRecipientScopeEl, messageBuildingSelectEl, messageHouseNumberEl].forEach((element) => {
+        if (element instanceof HTMLInputElement || element instanceof HTMLSelectElement) {
+            element.disabled = editingDraft;
+        }
+    });
     updateMessageCharacterCount();
     renderAutomaticMessageRules();
     const sms = state.messageCenterSms ?? {};
     const messages = Array.isArray(state.messages) ? state.messages : [];
+    const draftCount = messages.filter((message) => message.status === "draft").length;
     if (messageCenterSummaryEl instanceof HTMLElement) {
-        messageCenterSummaryEl.textContent = sms.enabled ? "" : "SMS is not set up yet.";
+        messageCenterSummaryEl.textContent = !sms.enabled
+            ? `SMS is not set up yet.${draftCount ? ` ${draftCount} unsent draft${draftCount === 1 ? "" : "s"} saved.` : ""}`
+            : draftCount
+                ? `${draftCount} unsent draft${draftCount === 1 ? "" : "s"}. Edit or send when ready.`
+                : "";
     }
     if (messageSendBtnEl instanceof HTMLButtonElement) {
-        messageSendBtnEl.disabled = !sms.enabled || state.buildings.length === 0;
+        const title = String(messageTitleEl?.value || "").trim();
+        const body = String(messageBodyEl?.value || "").trim();
+        const length = title ? `${title}: ${body}`.length : body.length;
+        messageSendBtnEl.disabled = !sms.enabled || state.buildings.length === 0 || !body || length > 160;
+        messageSendBtnEl.textContent = state.messageDraftId ? "Send Draft" : "Send SMS";
+    }
+    if (messageDraftBtnEl instanceof HTMLButtonElement) {
+        messageDraftBtnEl.textContent = state.messageDraftId ? "Update Draft" : "Save Draft";
+        messageDraftBtnEl.disabled = String(messageRecipientScopeEl?.value || "room") !== "room" || state.buildings.length === 0;
+    }
+    if (messageDraftCancelBtnEl instanceof HTMLButtonElement) {
+        messageDraftCancelBtnEl.classList.toggle("hidden", !state.messageDraftId);
     }
     if (!(messagesBodyEl instanceof HTMLElement)) {
         return;
     }
     if (messages.length === 0) {
-        messagesBodyEl.innerHTML = '<tr><td colspan="7">No SMS activity yet.</td></tr>';
+        messagesBodyEl.innerHTML = '<tr><td colspan="8">No SMS activity or drafts yet.</td></tr>';
         return;
     }
     messagesBodyEl.innerHTML = messages
@@ -1177,6 +1285,9 @@ function renderMessageCenter() {
         const error = message.error
             ? `<small>${escapeHtml(message.error)}</small>`
             : `<small>${escapeHtml(message.source || "")}</small>`;
+        const actions = status === "draft"
+            ? `<span class="action-row"><button type="button" data-message-action="edit-draft" data-message-id="${escapeHtml(message.id)}">Edit</button><button type="button" data-message-action="send-draft" data-message-id="${escapeHtml(message.id)}" ${sms.enabled ? "" : "disabled"}>Send Now</button></span>`
+            : "-";
         return `
         <tr>
           <td>${escapeHtml(formatDateTime(message.createdAt))}</td>
@@ -1197,6 +1308,7 @@ function renderMessageCenter() {
           </td>
           <td>${escapeHtml(sender)}</td>
           <td>${escapeHtml(message.provider || "-")}</td>
+          <td>${actions}</td>
         </tr>
       `;
     })
@@ -1454,6 +1566,31 @@ function closeCreateBuildingDrawer() {
         (!(buildingDrawerEl instanceof HTMLElement) || buildingDrawerEl.classList.contains("hidden"))) {
         buildingDrawerBackdropEl.classList.add("hidden");
     }
+}
+function openEditBuildingDrawer(buildingId) {
+    const building = state.buildings.find((item) => item.id === buildingId);
+    if (!(editBuildingDrawerEl instanceof HTMLElement) || !building) {
+        return;
+    }
+    closeCreateBuildingDrawer();
+    closeBuildingDrawer();
+    editBuildingId = buildingId;
+    if (editBuildingNameEl instanceof HTMLInputElement)
+        editBuildingNameEl.value = building.name ?? "";
+    if (editBuildingCountyEl instanceof HTMLInputElement)
+        editBuildingCountyEl.value = building.county ?? "";
+    if (editBuildingAddressEl instanceof HTMLInputElement)
+        editBuildingAddressEl.value = building.address ?? "";
+    editBuildingDrawerEl.classList.remove("hidden");
+    buildingDrawerBackdropEl?.classList.remove("hidden");
+}
+function closeEditBuildingDrawer() {
+    if (!(editBuildingDrawerEl instanceof HTMLElement) || editBuildingDrawerEl.classList.contains("hidden")) {
+        return;
+    }
+    editBuildingDrawerEl.classList.add("hidden");
+    editBuildingId = "";
+    buildingDrawerBackdropEl?.classList.add("hidden");
 }
 function openBuildingDrawer(buildingId) {
     if (!(buildingDrawerEl instanceof HTMLElement)) {
@@ -2210,7 +2347,7 @@ function getResidentDueThisMonthKsh(resident, utilitySummary = null) {
         normalizeHouse(bill?.houseNumber) === normalizeHouse(resident?.houseNumber));
     const utilityThisMonthKsh = state.billsLoaded
         ? houseBills
-            .filter((bill) => String(bill?.billingMonth ?? "") === monthKey)
+            .filter((bill) => monthKeyFromValue(bill?.dueDate || bill?.billingMonth) === monthKey)
             .reduce((sum, bill) => sum + utilityAmount(bill?.balanceKsh), 0)
         : getResidentOperationalCurrentDueKsh(resident, utilitySummary) - getResidentCurrentRentDueKsh(resident);
     return getResidentCurrentRentDueKsh(resident) + Math.max(0, utilityThisMonthKsh);
@@ -2277,7 +2414,7 @@ function buildFollowUpRows() {
         }
         else if (utilityOverdueKsh > 0) {
             group = "warn";
-            reason = "Water bill overdue";
+            reason = "Utility bill overdue";
         }
         else if (rentOwedKsh > 0 && stage === "due") {
             group = "remind";
@@ -2350,13 +2487,43 @@ function renderFollowUp() {
             <strong>${escapeHtml(row.reason)}</strong>
             <span>${escapeHtml(row.owes.join(" · "))}</span>
           </div>
+          ${row.phone ? `<button type="button" data-followup-message data-building-id="${escapeHtml(row.buildingId)}" data-house-number="${escapeHtml(row.houseNumber)}" data-balance-ksh="${escapeHtml(String(row.totalKsh))}" data-reason="${escapeHtml(row.reason)}">Message</button>` : ""}
           <button type="button" data-followup-open data-building-id="${escapeHtml(row.buildingId)}" data-house-number="${escapeHtml(row.houseNumber)}">Open</button>
         </article>`).join("")}
     </section>`;
     }).join("");
 }
 document.getElementById("followup-list")?.addEventListener("click", (event) => {
-    const button = event.target instanceof HTMLElement ? event.target.closest("[data-followup-open]") : null;
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    const messageButton = target?.closest("[data-followup-message]");
+    if (messageButton instanceof HTMLButtonElement) {
+        const buildingId = String(messageButton.dataset.buildingId ?? "").trim();
+        const houseNumber = normalizeHouse(messageButton.dataset.houseNumber);
+        const balanceKsh = Math.max(0, Math.round(Number(messageButton.dataset.balanceKsh) || 0));
+        const reason = String(messageButton.dataset.reason ?? "Follow up on the outstanding balance");
+        if (!buildingId || !houseNumber)
+            return;
+        state.selectedMessageBuildingId = buildingId;
+        renderMessageCenterBuildingOptions();
+        if (messageBuildingSelectEl instanceof HTMLSelectElement)
+            messageBuildingSelectEl.value = buildingId;
+        if (messageRecipientScopeEl instanceof HTMLSelectElement)
+            messageRecipientScopeEl.value = "room";
+        updateMessageCenterRecipientFields();
+        if (messageHouseNumberEl instanceof HTMLInputElement)
+            messageHouseNumberEl.value = houseNumber;
+        if (messageTitleEl instanceof HTMLInputElement)
+            messageTitleEl.value = "Payment follow-up";
+        if (messageBodyEl instanceof HTMLTextAreaElement) {
+            const draft = `House ${houseNumber}: KSh ${balanceKsh.toLocaleString("en-US")} outstanding. ${reason}. Please contact management with your payment update.`;
+            messageBodyEl.value = draft.slice(0, 145);
+        }
+        updateMessageCharacterCount();
+        setActiveLandlordView("messages");
+        messageBodyEl?.focus();
+        return;
+    }
+    const button = target?.closest("[data-followup-open]");
     if (!(button instanceof HTMLButtonElement))
         return;
     openRoomAccountPage(button.dataset.buildingId, button.dataset.houseNumber);
@@ -4061,7 +4228,9 @@ async function saveAutomaticMessageRules(event) {
                 paymentReceiptsEnabled: Boolean(messageRulePaymentReceiptsEl?.checked),
                 rentRemindersEnabled: Boolean(messageRuleRentRemindersEl?.checked),
                 utilityRemindersEnabled: Boolean(messageRuleUtilityRemindersEl?.checked),
-                overdueNoticesEnabled: Boolean(messageRuleOverdueNoticesEl?.checked)
+                overdueNoticesEnabled: Boolean(messageRuleOverdueNoticesEl?.checked),
+                lateFeeNoticesEnabled: Boolean(messageRuleLateFeesEl?.checked),
+                meterReadingReceiptsEnabled: Boolean(messageRuleMeterReadingsEl?.checked)
             })
         });
         if (payload.data?.automaticRules) {
@@ -4079,6 +4248,127 @@ async function saveAutomaticMessageRules(event) {
         }
     }
 }
+async function saveMessageDraft() {
+    clearError();
+    const scope = String(messageRecipientScopeEl?.value || "room");
+    const buildingId = String(messageBuildingSelectEl?.value || "").trim();
+    const houseNumber = String(messageHouseNumberEl?.value || "").trim();
+    const title = String(messageTitleEl?.value || "").trim();
+    const message = String(messageBodyEl?.value || "").trim();
+    if (scope !== "room") {
+        showError("Message drafts can currently be saved for one house at a time.");
+        return;
+    }
+    if (!buildingId || !houseNumber || !message) {
+        showError("Choose a building and house, then enter a message before saving the draft.");
+        return;
+    }
+    if (messageDraftBtnEl instanceof HTMLButtonElement)
+        messageDraftBtnEl.disabled = true;
+    try {
+        const url = state.messageDraftId
+            ? `/api/landlord/messages/drafts/${encodeURIComponent(state.messageDraftId)}`
+            : "/api/landlord/messages/drafts";
+        const payload = await requestJson(url, {
+            method: state.messageDraftId ? "PUT" : "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(state.messageDraftId
+                ? { title, message }
+                : { recipientScope: "room", buildingId, houseNumber, title, message })
+        });
+        if (payload.data?.draft?.id)
+            state.messageDraftId = payload.data.draft.id;
+        if (payload.data?.messageCenter)
+            setMessageCenterData(payload.data.messageCenter);
+        else
+            await loadMessageCenter();
+        renderMessageCenter();
+        setStatus("Draft saved. It has not been sent.");
+    }
+    catch (error) {
+        handleLandlordError(error, "Unable to save message draft.");
+    }
+    finally {
+        if (messageDraftBtnEl instanceof HTMLButtonElement) {
+            messageDraftBtnEl.disabled = String(messageRecipientScopeEl?.value || "room") !== "room" || state.buildings.length === 0;
+        }
+    }
+}
+async function sendMessageDraft(draftId, editedContent) {
+    const id = String(draftId ?? "").trim();
+    if (!id)
+        return;
+    try {
+        const payload = await requestJson(`/api/landlord/messages/drafts/${encodeURIComponent(id)}/send`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(editedContent ?? {})
+        });
+        state.messageDraftId = "";
+        if (payload.data?.messageCenter)
+            setMessageCenterData(payload.data.messageCenter);
+        else
+            await loadMessageCenter();
+        renderMessageCenter();
+        if (messageBodyEl instanceof HTMLTextAreaElement)
+            messageBodyEl.value = "";
+        if (messageTitleEl instanceof HTMLInputElement)
+            messageTitleEl.value = "";
+        updateMessageCharacterCount();
+        setStatus("SMS sent from the saved draft.");
+    }
+    catch (error) {
+        handleLandlordError(error, "Unable to send the saved draft. It remains saved if delivery failed.");
+    }
+}
+function editMessageDraft(draft) {
+    if (!draft || draft.status !== "draft")
+        return;
+    state.messageDraftId = String(draft.id ?? "");
+    state.selectedMessageBuildingId = String(draft.buildingId ?? "");
+    if (messageRecipientScopeEl instanceof HTMLSelectElement)
+        messageRecipientScopeEl.value = "room";
+    renderMessageCenterBuildingOptions();
+    if (messageBuildingSelectEl instanceof HTMLSelectElement)
+        messageBuildingSelectEl.value = state.selectedMessageBuildingId;
+    if (messageHouseNumberEl instanceof HTMLInputElement)
+        messageHouseNumberEl.value = String(draft.houseNumber ?? "");
+    if (messageTitleEl instanceof HTMLInputElement)
+        messageTitleEl.value = String(draft.title ?? "");
+    if (messageBodyEl instanceof HTMLTextAreaElement)
+        messageBodyEl.value = String(draft.body ?? "");
+    updateMessageCenterRecipientFields();
+    renderMessageCenter();
+    setStatus(`Editing the draft for ${draft.buildingName || "the selected building"}, house ${draft.houseNumber}.`);
+    messageCenterFormEl?.scrollIntoView({ behavior: "smooth", block: "center" });
+    messageBodyEl?.focus({ preventScroll: true });
+}
+function handleMessageDraftAction(event) {
+    const button = event.target instanceof Element
+        ? event.target.closest("button[data-message-action]")
+        : null;
+    if (!(button instanceof HTMLButtonElement))
+        return;
+    const id = String(button.dataset.messageId ?? "");
+    const action = String(button.dataset.messageAction ?? "");
+    const draft = state.messages.find((item) => item.id === id && item.status === "draft");
+    if (action === "edit-draft") {
+        editMessageDraft(draft);
+    }
+    else if (action === "send-draft") {
+        void sendMessageDraft(id);
+    }
+}
+function cancelMessageDraftEdit() {
+    state.messageDraftId = "";
+    if (messageTitleEl instanceof HTMLInputElement)
+        messageTitleEl.value = "";
+    if (messageBodyEl instanceof HTMLTextAreaElement)
+        messageBodyEl.value = "";
+    renderMessageCenter();
+    updateMessageCharacterCount();
+    setStatus("Draft edit cancelled. The saved draft remains in Messages.");
+}
 async function submitMessageCenter(event) {
     event.preventDefault();
     clearError();
@@ -4088,13 +4378,23 @@ async function submitMessageCenter(event) {
     const phoneNumber = String(messagePhoneNumberEl?.value || "").trim();
     const title = String(messageTitleEl?.value || "").trim();
     const message = String(messageBodyEl?.value || "").trim();
+    const messageLength = title ? `${title}: ${message}`.length : message.length;
     if (!message) {
         showError("Message is required.");
         return;
     }
+    if (messageLength > 160) {
+        showError("Keep the title and message within 160 characters combined.");
+        return;
+    }
+    if (state.messageDraftId) {
+        await sendMessageDraft(state.messageDraftId, { title, message });
+        return;
+    }
     if (scope === "building") {
         const buildingName = getBuildingDisplayNameById(buildingId, "this building");
-        const ok = window.confirm(`Send this SMS to all active tenants in ${buildingName}?`);
+        const preview = title ? `${title}: ${message}` : message;
+        const ok = window.confirm(`Send this SMS to all active tenants in ${buildingName}?\n\n${preview}`);
         if (!ok) {
             return;
         }
@@ -4131,6 +4431,9 @@ async function submitMessageCenter(event) {
         if (messageTitleEl instanceof HTMLInputElement) {
             messageTitleEl.value = "";
         }
+        if (messageTemplateSelectEl instanceof HTMLSelectElement) {
+            messageTemplateSelectEl.value = "";
+        }
         updateMessageCharacterCount();
         const sent = Number(payload.data?.sentCount ?? 0);
         const failed = Number(payload.data?.failedCount ?? 0);
@@ -4142,9 +4445,7 @@ async function submitMessageCenter(event) {
         handleLandlordError(error, "Unable to send SMS.");
     }
     finally {
-        if (messageSendBtnEl instanceof HTMLButtonElement) {
-            messageSendBtnEl.disabled = !state.messageCenterSms.enabled;
-        }
+        updateMessageCharacterCount();
     }
 }
 function replaceUploadPreview(container, gallery, emptyText) {
@@ -4240,6 +4541,56 @@ function renderBuildingPhotoOptions() {
         buildingPhotoBuildingSelectEl.append(option);
     });
     syncBuildingPhotoPreview();
+}
+function renderLeaseDocumentOptions() {
+    leaseDocumentCardEl?.classList.toggle("hidden", isCaretakerRole());
+    if (!(leaseDocumentBuildingSelectEl instanceof HTMLSelectElement) || isCaretakerRole()) {
+        return;
+    }
+    const buildings = Array.isArray(state.buildings) ? state.buildings : [];
+    const selected = String(leaseDocumentBuildingSelectEl.value || "").trim();
+    const nextSelected = buildings.some((item) => item.id === selected)
+        ? selected
+        : buildings.some((item) => item.id === state.selectedRoomBuildingId)
+            ? state.selectedRoomBuildingId
+            : buildings[0]?.id ?? "";
+    leaseDocumentBuildingSelectEl.replaceChildren(...buildings.map((building) => {
+        const option = document.createElement("option");
+        option.value = building.id;
+        option.textContent = getBuildingDisplayName(building);
+        option.selected = building.id === nextSelected;
+        return option;
+    }));
+    leaseDocumentBuildingSelectEl.disabled = buildings.length === 0;
+    if (nextSelected !== leaseDocumentLoadedFor) {
+        void loadLeaseDocument();
+    }
+}
+function showLeaseDocument(configuration) {
+    const documentUrl = String(configuration?.agreementPolicy?.documentUrl ?? "").trim();
+    leaseDocumentCurrentEl?.classList.toggle("hidden", !documentUrl);
+    if (leaseDocumentLinkEl instanceof HTMLAnchorElement) {
+        leaseDocumentLinkEl.href = documentUrl || "#";
+        leaseDocumentLinkEl.textContent =
+            String(configuration?.agreementPolicy?.documentFileName ?? "").trim() || "Lease.pdf";
+    }
+}
+async function loadLeaseDocument() {
+    const buildingId = String(leaseDocumentBuildingSelectEl?.value ?? "").trim();
+    leaseDocumentLoadedFor = buildingId;
+    showLeaseDocument(null);
+    if (!buildingId) {
+        return;
+    }
+    try {
+        const payload = await requestJson(`/api/landlord/buildings/${encodeURIComponent(buildingId)}/configuration`);
+        if (String(leaseDocumentBuildingSelectEl?.value ?? "").trim() === buildingId) {
+            showLeaseDocument(payload.data);
+        }
+    }
+    catch (error) {
+        handleLandlordError(error, "Failed to load the lease.");
+    }
 }
 function renderGlobalSearchBuildingOptions() {
     if (!(landlordGlobalSearchBuildingEl instanceof HTMLSelectElement)) {
@@ -4546,6 +4897,17 @@ function renderBuildings(rows) {
           Add Houses
         </button>
       `;
+        const editBuildingButton = isCaretakerRole()
+            ? ""
+            : `
+        <button
+          type="button"
+          data-action="edit-building"
+          data-building-id="${escapeHtml(item.id)}"
+        >
+          Edit
+        </button>
+      `;
         const deleteBuildingButton = isCaretakerRole()
             ? ""
             : `
@@ -4579,6 +4941,7 @@ function renderBuildings(rows) {
         <div class="action-row">
           ${useBuildingButton}
           ${addRoomsButton}
+          ${editBuildingButton}
           ${deleteBuildingButton}
         </div>
       </td>
@@ -8928,7 +9291,7 @@ function buildRentRecordRows(data) {
             rentKsh: note ? null : house.rentKsh,
             rentPaidKsh: note ? null : house.rentPaidKsh,
             rentBalanceKsh: note ? null : house.rentShortKsh,
-            arrearsKsh: occupied ? house.earlierDueKsh : null,
+            arrearsKsh: occupied && !house.closeUnknown ? house.earlierDueKsh : null,
             depositKsh: occupied && !depositToCheck ? house.depositNeededKsh : null,
             depositPaidKsh: occupied && !depositToCheck ? house.depositPaidKsh : null,
             depositBalanceKsh: occupied && !depositToCheck ? Math.max(0, house.depositNeededKsh - house.depositPaidKsh) : null,
@@ -8966,6 +9329,9 @@ function buildPerformanceReportHtml(data) {
     const rentArrearsTotal = sumRentRecordColumn(rows, "rentBalanceKsh") + sumRentRecordColumn(rows, "arrearsKsh");
     const depositArrearsTotal = sumRentRecordColumn(rows, "depositBalanceKsh");
     const toCheck = rows.filter((row) => row.depositNote).length;
+    const closeUnknown = (Array.isArray(data?.houses) ? data.houses : [])
+        .filter((house) => house.closeUnknown)
+        .map((house) => house.houseNumber);
     const footer = (page) => `<p class="rr-footer">${escapeHtml(buildingName.toUpperCase())} | ${escapeHtml(monthLabel)} | PAGE ${page}</p>`;
     const head = `
     <header class="rr-head">
@@ -8995,7 +9361,7 @@ function buildPerformanceReportHtml(data) {
         <tfoot><tr><td>TOTAL</td><td></td>${columns.map((column) => `<td>${amount(sumRentRecordColumn(rows, column.key))}</td>`).join("")}</tr></tfoot>
       </table>
       ${notReported.length ? `<p class="rr-legend"><span class="rr-swatch"></span>Paid to ${escapeHtml(agentName)} but not in ${escapeHtml(agentName)}'s report: houses ${notReported.map((row) => escapeHtml(row.houseNumber)).join(", ")} — KSh ${amount(notReportedKsh)}.</p>` : ""}
-      <p class="rr-source">Rent paid = this month's rent covered. Arrears = rent owed from earlier months${data.isCurrentMonth ? "" : " (shown for the current month only)"}. Amount paid = all money received from the house this month (rent, deposit, utilities).${toCheck ? ` Deposit TO CHECK = no deposit recorded yet (${toCheck} houses).` : ""} Prepared ${escapeHtml(formatReportDate())}.</p>
+      <p class="rr-source">Rent paid = this month's rent covered. Arrears = rent owed from earlier months${data.isCurrentMonth ? "" : " at the month's end"}.${closeUnknown.length ? ` Balance set after the month (${escapeHtml(closeUnknown.join(", "))}): rent paid = rent received this month, no arrears shown.` : ""} Amount paid = all money received from the house this month (rent, deposit, utilities).${toCheck ? ` Deposit TO CHECK = no deposit recorded yet (${toCheck} houses).` : ""} Prepared ${escapeHtml(formatReportDate())}.</p>
       ${footer(1)}
     </section>
 
@@ -9930,6 +10296,7 @@ async function loadBuildings() {
     renderBuildings(state.buildings);
     renderRoomBuildingOptions();
     renderBuildingPhotoOptions();
+    renderLeaseDocumentOptions();
     renderGlobalSearchBuildingOptions();
     renderRegistryBuildingOptions();
     syncPaymentCorrectionBuildingOptions();
@@ -10291,6 +10658,7 @@ function applyLandlordStartupData(startup, options = {}) {
     renderBuildings(state.buildings);
     renderRoomBuildingOptions();
     renderBuildingPhotoOptions();
+    renderLeaseDocumentOptions();
     renderGlobalSearchBuildingOptions();
     renderRegistryBuildingOptions();
     renderResidentsBuildingOptions();
@@ -10500,6 +10868,47 @@ closeBuildingDrawerBtnEl?.addEventListener("click", () => {
 buildingDrawerBackdropEl?.addEventListener("click", () => {
     closeCreateBuildingDrawer();
     closeBuildingDrawer();
+    closeEditBuildingDrawer();
+});
+closeEditBuildingDrawerBtnEl?.addEventListener("click", () => {
+    closeEditBuildingDrawer();
+});
+editBuildingFormEl?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    clearError();
+    const buildingId = editBuildingId;
+    if (!buildingId) {
+        return;
+    }
+    const value = (el) => (el instanceof HTMLInputElement ? el.value.trim() : "");
+    void (async () => {
+        const submitButton = editBuildingFormEl.querySelector("button[type='submit']");
+        if (submitButton instanceof HTMLButtonElement) {
+            submitButton.disabled = true;
+        }
+        try {
+            await requestJson(`/api/landlord/buildings/${encodeURIComponent(buildingId)}`, {
+                method: "PATCH",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({
+                    name: value(editBuildingNameEl),
+                    county: value(editBuildingCountyEl),
+                    address: value(editBuildingAddressEl)
+                })
+            });
+            closeEditBuildingDrawer();
+            setStatus("Building saved.");
+            await loadBuildings();
+        }
+        catch (error) {
+            handleLandlordError(error, "Failed to save the building.");
+        }
+        finally {
+            if (submitButton instanceof HTMLButtonElement) {
+                submitButton.disabled = false;
+            }
+        }
+    })();
 });
 buildingExistingRoomsEl?.addEventListener("click", (event) => {
     const target = event.target;
@@ -11543,6 +11952,69 @@ buildingPhotoFormEl?.addEventListener("submit", (event) => {
 buildingPhotoBuildingSelectEl?.addEventListener("change", () => {
     syncBuildingPhotoPreview();
 });
+leaseDocumentBuildingSelectEl?.addEventListener("change", () => {
+    void loadLeaseDocument();
+});
+leaseDocumentFormEl?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    clearError();
+    const buildingId = String(leaseDocumentBuildingSelectEl?.value ?? "").trim();
+    const file = leaseDocumentFileEl instanceof HTMLInputElement ? leaseDocumentFileEl.files?.[0] : null;
+    if (!buildingId) {
+        showError("Select a building first.");
+        return;
+    }
+    if (!file) {
+        showError("Choose the lease PDF.");
+        return;
+    }
+    if (file.size > 15 * 1024 * 1024) {
+        showError("The lease must be 15 MB or smaller.");
+        return;
+    }
+    void (async () => {
+        const submitButton = leaseDocumentFormEl.querySelector("button[type='submit']");
+        if (submitButton instanceof HTMLButtonElement) {
+            submitButton.disabled = true;
+        }
+        try {
+            const body = new FormData();
+            body.append("file", file);
+            setStatus("Uploading lease...");
+            const payload = await requestJson(`/api/landlord/buildings/${encodeURIComponent(buildingId)}/lease-document`, { method: "PUT", body });
+            if (leaseDocumentFileEl instanceof HTMLInputElement) {
+                leaseDocumentFileEl.value = "";
+            }
+            showLeaseDocument(payload.data);
+            setStatus("Lease saved.");
+        }
+        catch (error) {
+            handleLandlordError(error, "Failed to save the lease.");
+        }
+        finally {
+            if (submitButton instanceof HTMLButtonElement) {
+                submitButton.disabled = false;
+            }
+        }
+    })();
+});
+leaseDocumentRemoveEl?.addEventListener("click", () => {
+    const buildingId = String(leaseDocumentBuildingSelectEl?.value ?? "").trim();
+    if (!buildingId || !window.confirm("Remove this building's lease? Tenants will no longer see it.")) {
+        return;
+    }
+    clearError();
+    void (async () => {
+        try {
+            const payload = await requestJson(`/api/landlord/buildings/${encodeURIComponent(buildingId)}/lease-document`, { method: "DELETE" });
+            showLeaseDocument(payload.data);
+            setStatus("Lease removed.");
+        }
+        catch (error) {
+            handleLandlordError(error, "Failed to remove the lease.");
+        }
+    })();
+});
 buildingPhotoFileEl?.addEventListener("change", () => {
     syncBuildingPhotoPreview();
 });
@@ -11557,6 +12029,10 @@ buildingsBodyEl.addEventListener("click", (event) => {
     }
     if (target.dataset.action === "open-room-drawer") {
         openBuildingDrawer(buildingId);
+        return;
+    }
+    if (target.dataset.action === "edit-building") {
+        openEditBuildingDrawer(buildingId);
         return;
     }
     if (target.dataset.action === "delete-building") {
@@ -13200,9 +13676,14 @@ landlordNotificationsReadBtnEl?.addEventListener("click", () => {
 });
 messageRecipientScopeEl?.addEventListener("change", () => {
     updateMessageCenterRecipientFields();
+    renderMessageCenter();
 });
+messageTemplateSelectEl?.addEventListener("change", applyMessageTemplate);
+messageHouseNumberEl?.addEventListener("input", updateMessageCenterRecipientFields);
+messagePhoneNumberEl?.addEventListener("input", updateMessageCenterRecipientFields);
 messageBuildingSelectEl?.addEventListener("change", () => {
     state.selectedMessageBuildingId = String(messageBuildingSelectEl.value || "").trim();
+    updateMessageCenterRecipientFields();
     state.selectedTicketBuildingId = state.selectedMessageBuildingId;
     if (landlordTicketBuildingSelectEl instanceof HTMLSelectElement) {
         landlordTicketBuildingSelectEl.value = state.selectedMessageBuildingId;
@@ -13220,6 +13701,11 @@ messageTitleEl?.addEventListener("input", () => {
 messageCenterFormEl?.addEventListener("submit", (event) => {
     void submitMessageCenter(event);
 });
+messageDraftBtnEl?.addEventListener("click", () => {
+    void saveMessageDraft();
+});
+messageDraftCancelBtnEl?.addEventListener("click", cancelMessageDraftEdit);
+messagesBodyEl?.addEventListener("click", handleMessageDraftAction);
 messageRulesFormEl?.addEventListener("submit", (event) => {
     void saveAutomaticMessageRules(event);
 });

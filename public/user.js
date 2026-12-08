@@ -45,6 +45,9 @@ const agreementDepositEl = document.getElementById("agreement-deposit");
 const agreementDueDayEl = document.getElementById("agreement-due-day");
 const agreementUpdatedAtEl = document.getElementById("agreement-updated-at");
 const agreementSpecialTermsEl = document.getElementById("agreement-special-terms");
+const agreementLeaseDocumentEl = document.getElementById("agreement-lease-document");
+const agreementLeaseDocumentLinkEl = document.getElementById("agreement-lease-document-link");
+const agreementConfirmTextEl = document.getElementById("agreement-confirm-text");
 const agreementAcknowledgmentEl = document.getElementById("agreement-acknowledgment");
 const agreementAcknowledgmentCopyEl = document.getElementById("agreement-acknowledgment-copy");
 const agreementConfirmCheckboxEl = document.getElementById("agreement-confirm-checkbox");
@@ -301,6 +304,17 @@ function renderProfile(profile) {
     agreementUpdatedAtEl.textContent = formatDateTime(agreement?.updatedAt);
     agreementSpecialTermsEl.textContent =
         agreement?.specialTerms || "No special terms have been added yet.";
+    const leaseDocument = profile.leaseDocument;
+    agreementLeaseDocumentEl?.classList.toggle("hidden", !leaseDocument?.documentUrl);
+    if (agreementLeaseDocumentLinkEl instanceof HTMLAnchorElement && leaseDocument?.documentUrl) {
+        agreementLeaseDocumentLinkEl.href = leaseDocument.documentUrl;
+        agreementLeaseDocumentLinkEl.textContent = leaseDocument.documentFileName || "Read the lease";
+    }
+    if (agreementConfirmTextEl instanceof HTMLElement) {
+        agreementConfirmTextEl.textContent = leaseDocument?.documentUrl
+            ? "I read the lease, and these details reflect my tenancy."
+            : "I reviewed these details and they reflect my tenancy.";
+    }
     const acknowledgmentPending = agreement?.status === "awaiting_resident";
     agreementAcknowledgmentEl?.classList.toggle("hidden", !acknowledgmentPending);
     if (agreementAcknowledgmentCopyEl instanceof HTMLElement) {

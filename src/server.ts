@@ -24,7 +24,7 @@ import express from "express";
 import type { NextFunction, Request, Response } from "express";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { Readable } from "node:stream";
 import { ZodError } from "zod";
 import type {
@@ -88,6 +88,10 @@ import {
   type OutboundMessageRecord
 } from "./services/outboundMessageService.js";
 import {
+  MessageDraftService,
+  type MessageDraftPersistedState
+} from "./services/messageDraftService.js";
+import {
   AutomaticMessageRuleService,
   type AutomaticMessageRulePersistedState,
   type AutomaticMessageRuleRecord
@@ -137,10 +141,10 @@ import {
   residentAccessCodeVerifySchema,
   residentPhoneLoginSchema,
   residentChangePasswordSchema,
-  residentAdminPasswordResetSchema,
   residentPasswordRecoveryRequestSchema,
   residentPasswordRecoveryReviewSchema,
   accountPasswordRecoveryRequestSchema,
+  accountPasswordRecoveryVerifySchema,
   initializeRentMpesaPaymentSchema,
   verifyRentMpesaPaymentSchema,
   initializeUtilityMpesaPaymentSchema,
@@ -218,6 +222,9 @@ import {
   landlordRentSetupSheetSchema,
   upsertRentDueSchema,
   landlordDecisionSchema,
+  landlordResidentPhoneUpdateSchema,
+  landlordHousePaymentDayUpdateSchema,
+  landlordMessageDraftUpdateSchema,
   tenantAgreementUpsertSchema,
   tenantApplicationSchema,
   type LandlordUtilityBulkSubmissionAuditCreateInput,
@@ -383,6 +390,7 @@ const RESIDENT_NOTIFICATION_PREFERENCES_STATE_KEY =
   "resident_notification_preferences_v1";
 const OWNER_NOTIFICATIONS_STATE_KEY = "owner_notifications_v1";
 const OUTBOUND_MESSAGES_STATE_KEY = "outbound_messages_v1";
+const MESSAGE_DRAFTS_STATE_KEY = "outbound_message_drafts_v1";
 const AUTOMATIC_MESSAGE_RULES_STATE_KEY = "automatic_message_rules_v1";
 const DEFAULT_ALLOWED_CORS_ORIGINS = ["https://housing.captyn.shop"];
 const STATE_CHANGING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
@@ -394,6 +402,7 @@ const AUTH_RATE_LIMITED_PATHS = new Set([
   "/api/auth/register",
   "/api/auth/login",
   "/api/auth/password-recovery/request",
+  "/api/auth/password-recovery/verify",
   "/api/auth/resident/signup",
   "/api/auth/resident/login-phone",
   "/api/auth/resident/password-recovery/request",
@@ -432,12 +441,13 @@ interface PendingUtilityStkRequest {
   paymentShortCode?: string;
 }
 
-type ResidentPasswordRecoveryStatus = "pending" | "approved" | "rejected";
-type AccountPasswordRecoveryStatus = "pending" | "approved" | "rejected";
+type ResidentPasswordRecoveryStatus = "pending" | "reviewed" | "approved" | "rejected";
+type AccountPasswordRecoveryStatus = "pending" | "reviewed" | "approved" | "rejected";
 type CaretakerAccessRequestStatus = "pending" | "approved" | "rejected";
 
 interface ResidentPasswordRecoveryRequestRecord {
   id: string;
+  challengeId?: string;
   buildingId: string;
   houseNumber: string;
   phoneNumber: string;
@@ -448,7 +458,7 @@ interface ResidentPasswordRecoveryRequestRecord {
   reviewedByRole?: AdminRole;
   reviewedByUserId?: string;
   reviewerNote?: string;
-  temporaryPasswordIssuedAt?: string;
+  instructionsSentAt?: string;
 }
 
 interface AccountPasswordRecoveryRequestRecord {
@@ -467,7 +477,14 @@ interface AccountPasswordRecoveryRequestRecord {
   reviewedByRole?: AdminRole;
   reviewedByUserId?: string;
   reviewerNote?: string;
-  temporaryPasswordIssuedAt?: string;
+  instructionsSentAt?: string;
+}
+
+interface AccountPasswordRecoveryChallenge {
+  codeHash: string;
+  expiresAt: number;
+  attempts: number;
+  requestId: string;
 }
 
 interface HouseholdMemberRegistryRecord {
@@ -1534,6 +1551,7 @@ async function bootstrap() {
     string,
     AccountPasswordRecoveryRequestRecord
   >();
+  const accountPasswordRecoveryChallenges = new Map<string, AccountPasswordRecoveryChallenge>();
   const caretakerAccessRequests = new Map<string, CaretakerAccessRequestRecord>();
   const caretakerAccessByBuilding = new Map<
     string,
@@ -3224,6 +3242,7 @@ async function bootstrap() {
   const userSupportService = new UserSupportService();
   const ownerNotificationService = new OwnerNotificationService();
   const outboundMessageService = new OutboundMessageService();
+  const messageDraftService = new MessageDraftService();
   const automaticMessageRuleService = new AutomaticMessageRuleService();
   const rentLedgerService = new RentLedgerService();
   rentLedgerService.setLatePenaltyPolicyResolver(
@@ -4016,6 +4035,7 @@ async function bootstrap() {
         residentNotificationPreferenceState,
         ownerNotificationState,
         outboundMessageState,
+        messageDraftState,
         automaticMessageRuleState
       ] = await Promise.all([
         loadAppStateJsonSafely<AdminAuthPersistedState>(ADMIN_AUTH_STATE_KEY),
@@ -4053,6 +4073,7 @@ async function bootstrap() {
         loadAppStateJsonSafely<OutboundMessagePersistedState>(
           OUTBOUND_MESSAGES_STATE_KEY
         ),
+        loadAppStateJsonSafely<MessageDraftPersistedState>(MESSAGE_DRAFTS_STATE_KEY),
         loadAppStateJsonSafely<AutomaticMessageRulePersistedState>(
           AUTOMATIC_MESSAGE_RULES_STATE_KEY
         )
@@ -4081,6 +4102,7 @@ async function bootstrap() {
       );
       ownerNotificationService.importState(ownerNotificationState);
       outboundMessageService.importState(outboundMessageState);
+      messageDraftService.importState(messageDraftState);
       automaticMessageRuleService.importState(automaticMessageRuleState);
       importCaretakerAccessState(caretakerAccessState);
       importBuildingExpenditureState(buildingExpenditureState);
@@ -4274,6 +4296,9 @@ async function bootstrap() {
       outboundMessageService.setStateChangeHandler((state) =>
         queuePersist(OUTBOUND_MESSAGES_STATE_KEY, state)
       );
+      messageDraftService.setStateChangeHandler((state) =>
+        queuePersist(MESSAGE_DRAFTS_STATE_KEY, state)
+      );
       automaticMessageRuleService.setStateChangeHandler((state) =>
         queuePersist(AUTOMATIC_MESSAGE_RULES_STATE_KEY, state)
       );
@@ -4337,6 +4362,7 @@ async function bootstrap() {
         OUTBOUND_MESSAGES_STATE_KEY,
         outboundMessageService.exportState()
       );
+      void queuePersist(MESSAGE_DRAFTS_STATE_KEY, messageDraftService.exportState());
       void queuePersist(
         AUTOMATIC_MESSAGE_RULES_STATE_KEY,
         automaticMessageRuleService.exportState()
@@ -5109,10 +5135,12 @@ async function bootstrap() {
         updatedAt: "desc"
       }
     });
+    const building = await store.getBuilding(normalizedBuildingId);
 
     return {
       userId: tenancy.userId,
       phoneNumber: tenancy.user.phone,
+      buildingName: building?.name,
       verificationStatus: toResidentVerificationStatus(tenantApplication?.status)
     };
   };
@@ -6076,6 +6104,23 @@ async function bootstrap() {
     });
   };
 
+  const listMessageDraftsForContext = async (
+    context: {
+      role: string;
+      userSession: Awaited<ReturnType<typeof resolveOptionalUserSession>>;
+    },
+    options: { limit?: number; buildingId?: string } = {}
+  ) => {
+    const normalizedBuildingId = String(options.buildingId ?? "").trim();
+    if (normalizedBuildingId) {
+      const hasAccess = await canManageBuildingFromLandlordContext(context, normalizedBuildingId);
+      if (!hasAccess) return null;
+      return messageDraftService.list({ buildingId: normalizedBuildingId, limit: options.limit });
+    }
+    const visibleBuildingIds = await listVisibleBuildingIdsForLandlordContext(context);
+    return messageDraftService.list({ buildingIds: visibleBuildingIds ?? undefined, limit: options.limit });
+  };
+
   const buildMessageCenterPayload = async (
     context: {
       role: string;
@@ -6087,6 +6132,8 @@ async function bootstrap() {
     if (!records) {
       return null;
     }
+    const drafts = await listMessageDraftsForContext(context, options);
+    if (!drafts) return null;
     const rulesBuildingId = String(
       options.rulesBuildingId ?? options.buildingId ?? ""
     ).trim();
@@ -6101,7 +6148,10 @@ async function bootstrap() {
         senderId: smsNotificationService.getSenderId()
       },
       automaticRules,
-      messages: records.map(mapOutboundMessageForClient)
+      messages: [...records, ...drafts]
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .slice(0, options.limit ?? 100)
+        .map(mapOutboundMessageForClient)
     };
   };
 
@@ -9416,9 +9466,9 @@ async function bootstrap() {
           });
         }
 
-        await userAccountService.resetPasswordByUserId({
+        await userAccountService.setPasswordByUserId({
           userId: resolved.user.id,
-          temporaryPassword: parsed.newPassword,
+          password: parsed.newPassword,
           requirePasswordChange: false
         });
 
@@ -9672,23 +9722,7 @@ async function bootstrap() {
       }
 
       const parsed = accountPasswordRecoveryRequestSchema.parse(req.body ?? {});
-      const resolved = await userAccountService.resolveUserByIdentifier(
-        parsed.identifier
-      );
-      if (!resolved.user) {
-        return res.status(404).json({
-          error: "No account found for that email or phone number."
-        });
-      }
-
-      if (resolved.user.status !== "active") {
-        return res.status(403).json({
-          error: "Account is disabled. Contact support."
-        });
-      }
-      const resolvedUser = resolved.user;
-
-      const recoveryKey = `${resolved.identifierType}:${resolved.normalizedIdentifier}`;
+      const recoveryKey = parsed.identifier.toLowerCase().replace(/[\s-]/g, "");
       const now = Date.now();
       const rateSnapshot = accountPasswordRecoveryRateWindow.get(recoveryKey);
       if (
@@ -9708,44 +9742,178 @@ async function bootstrap() {
         });
       }
 
+      const genericResponse = {
+        data: {},
+        message: "If the account is eligible, a password reset code has been sent to its registered phone."
+      };
+      const resolved = await userAccountService.resolveUserByIdentifier(parsed.identifier);
+      const user = resolved.user;
+      const managementRole = user && user.role !== "tenant";
+      if (!user || user.status !== "active" || !managementRole) {
+        return res.status(202).json(genericResponse);
+      }
+
+      const code = String(randomBytes(4).readUInt32BE(0) % 1_000_000).padStart(6, "0");
+      const challenge: AccountPasswordRecoveryChallenge = {
+        codeHash: createHash("sha256").update(code).digest("hex"),
+        expiresAt: now + 10 * 60_000,
+        attempts: 0,
+        requestId: ""
+      };
       const existingPending = [...accountPasswordRecoveryRequests.values()].find(
-        (item) => item.status === "pending" && item.userId === resolvedUser.id
+        (item) => item.status === "pending" && item.userId === user.id
       );
-      if (existingPending) {
-        return res.status(202).json({
-          data: {
-            requestId: existingPending.id,
-            status: existingPending.status,
-            requestedAt: existingPending.requestedAt
-          },
-          message:
-            "Password recovery request already pending. Management will contact you after verification."
+      const request: AccountPasswordRecoveryRequestRecord = {
+        ...(existingPending ?? {
+          id: randomUUID(),
+          userId: user.id,
+          identifierType: resolved.identifierType,
+          normalizedIdentifier: resolved.normalizedIdentifier,
+          fullName: user.fullName,
+          email: user.email,
+          phone: user.phone,
+          role: user.role,
+          status: "pending" as const
+        }),
+        note: "Password reset requested using registered-phone verification.",
+        requestedAt: new Date(now).toISOString()
+      };
+      challenge.requestId = request.id;
+      rememberAccountPasswordRecoveryRequest(request);
+
+      if (!smsNotificationService.isEnabled()) {
+        rememberAccountPasswordRecoveryRequest({
+          ...request,
+          note: "Password reset requested; SMS is not configured. Admin follow-up needed."
+        });
+        return res.status(202).json(genericResponse);
+      }
+      accountPasswordRecoveryChallenges.set(user.id, challenge);
+
+      const managedBuildingIds = listCaretakerBuildingIdsForUser(user.id);
+      const relatedBuilding = (await store.listBuildings()).find(
+        (building) => building.landlordUserId === user.id || managedBuildingIds.has(building.id)
+      );
+      const accountHeading = String(relatedBuilding?.name ?? "Housing account").replace(/\s+/g, " ").trim();
+      const message = `${accountHeading}: Password reset code ${code}. Expires in 10 minutes. Do not share it.`;
+      const tag = `account-password-reset-${request.id}-${now}`;
+      try {
+        await smsNotificationService.send({ to: user.phone, message, tag });
+        outboundMessageService.record({
+          provider: smsNotificationService.getProvider(),
+          source: "system",
+          category: "password_reset",
+          status: "sent",
+          recipientKind: "phone",
+          recipientUserId: user.id,
+          recipientName: user.fullName,
+          recipientPhone: user.phone,
+          buildingId: relatedBuilding?.id,
+          buildingName: relatedBuilding?.name,
+          title: "Password reset",
+          body: `${accountHeading}: Password reset code sent. It expires in 10 minutes.`,
+          tag
+        });
+      } catch (error) {
+        accountPasswordRecoveryChallenges.delete(user.id);
+        rememberAccountPasswordRecoveryRequest({
+          ...request,
+          note: "Password reset requested; SMS delivery failed. Admin follow-up needed."
+        });
+        outboundMessageService.record({
+          provider: smsNotificationService.getProvider(),
+          source: "system",
+          category: "password_reset",
+          status: "failed",
+          recipientKind: "phone",
+          recipientUserId: user.id,
+          recipientName: user.fullName,
+          recipientPhone: user.phone,
+          buildingId: relatedBuilding?.id,
+          buildingName: relatedBuilding?.name,
+          title: "Password reset",
+          body: `${accountHeading}: Password reset code delivery failed.`,
+          tag,
+          error: error instanceof Error ? error.message : "SMS delivery failed."
         });
       }
 
-      const request: AccountPasswordRecoveryRequestRecord = {
-        id: randomUUID(),
-        userId: resolvedUser.id,
-        identifierType: resolved.identifierType,
-        normalizedIdentifier: resolved.normalizedIdentifier,
-        fullName: resolvedUser.fullName,
-        email: resolvedUser.email,
-        phone: resolvedUser.phone,
-        role: resolvedUser.role,
-        note: parsed.note?.trim() || undefined,
-        status: "pending",
-        requestedAt: new Date().toISOString()
-      };
-      rememberAccountPasswordRecoveryRequest(request);
+      return res.status(202).json(genericResponse);
+    } catch (error) {
+      return next(error);
+    }
+  });
 
-      return res.status(202).json({
-        data: {
-          requestId: request.id,
-          status: request.status,
-          requestedAt: request.requestedAt
-        },
-        message: "Recovery request received. Management will verify and reset your password."
+  app.post("/api/auth/password-recovery/verify", async (req, res, next) => {
+    try {
+      if (!userAccountService) {
+        return res.status(503).json({ error: "Password recovery requires database-backed user accounts." });
+      }
+      const parsed = accountPasswordRecoveryVerifySchema.parse(req.body ?? {});
+      const resolved = await userAccountService.resolveUserByIdentifier(parsed.identifier);
+      const user = resolved.user;
+      if (!user || user.role === "tenant") {
+        return res.status(400).json({ error: "The code is invalid, expired, or has too many attempts." });
+      }
+      const challenge = accountPasswordRecoveryChallenges.get(user.id);
+      if (!challenge || challenge.expiresAt <= Date.now() || challenge.attempts >= 5) {
+        accountPasswordRecoveryChallenges.delete(user.id);
+        return res.status(400).json({ error: "The code is invalid, expired, or has too many attempts." });
+      }
+      const suppliedHash = createHash("sha256").update(parsed.code).digest();
+      const storedHash = Buffer.from(challenge.codeHash, "hex");
+      if (storedHash.length !== suppliedHash.length || !timingSafeEqual(storedHash, suppliedHash)) {
+        challenge.attempts += 1;
+        return res.status(400).json({ error: "The code is invalid, expired, or has too many attempts." });
+      }
+      if (user.status !== "active") {
+        accountPasswordRecoveryChallenges.delete(user.id);
+        return res.status(400).json({ error: "The code is invalid, expired, or has too many attempts." });
+      }
+
+      const reset = await userAccountService.setPasswordByUserId({
+        userId: user.id,
+        password: parsed.newPassword,
+        requirePasswordChange: false
       });
+      accountPasswordRecoveryChallenges.delete(user.id);
+      const request = accountPasswordRecoveryRequests.get(challenge.requestId);
+      if (request) {
+        rememberAccountPasswordRecoveryRequest({
+          ...request,
+          status: "reviewed",
+          reviewedAt: new Date().toISOString(),
+          reviewerNote: "Password reset completed after registered-phone code verification."
+        });
+      }
+      const managedBuildingIds = listCaretakerBuildingIdsForUser(user.id);
+      const relatedBuilding = (await store.listBuildings()).find(
+        (building) => building.landlordUserId === user.id || managedBuildingIds.has(building.id)
+      );
+      const accountHeading = String(relatedBuilding?.name ?? "Housing account").replace(/\s+/g, " ").trim();
+      const tag = `account-password-reset-complete-${randomUUID()}`;
+      const confirmation = `${accountHeading}: Password reset complete. If you did not make this change, contact management.`;
+      try {
+        await smsNotificationService.send({ to: user.phone, message: confirmation, tag });
+        outboundMessageService.record({
+          provider: smsNotificationService.getProvider(),
+          source: "system",
+          category: "password_reset",
+          status: "sent",
+          recipientKind: "phone",
+          recipientUserId: user.id,
+          recipientName: user.fullName,
+          recipientPhone: user.phone,
+          buildingId: relatedBuilding?.id,
+          buildingName: relatedBuilding?.name,
+          title: "Password reset confirmation",
+          body: confirmation,
+          tag
+        });
+      } catch (error) {
+        console.error("Password reset confirmation SMS failed", { userId: user.id, error });
+      }
+      return res.json({ data: { resetAt: reset.resetAt }, message: "Password reset. You can now sign in with your new password." });
     } catch (error) {
       return next(error);
     }
@@ -9943,17 +10111,92 @@ async function bootstrap() {
       const challenge = await userAccountService.createResidentAccessChallenge(parsed);
       if (challenge) {
         challengeId = challenge.id;
+        const building = await store.getBuilding(parsed.buildingId);
+        const buildingName = String(building?.name ?? "Housing").replace(/\s+/g, " ").trim();
+        const isPasswordReset = parsed.purpose === "password_reset";
+        const category = isPasswordReset ? "password_reset" : "phone_verification";
+        const title = isPasswordReset ? "Password reset" : "Phone verification";
+        const tag = `resident-access-${Date.now()}`;
+        const message = `${buildingName} ${isPasswordReset ? "Password reset" : "Phone verification"} code: ${challenge.code}. It expires in 10 minutes. Do not share it.`;
+        let recoveryRequest: ResidentPasswordRecoveryRequestRecord | undefined;
+        if (isPasswordReset) {
+          recoveryRequest = [...residentPasswordRecoveryRequests.values()].find(
+            (item) =>
+              item.status === "pending" &&
+              item.buildingId === parsed.buildingId &&
+              item.houseNumber === parsed.houseNumber.trim().toUpperCase() &&
+              item.phoneNumber === challenge.phoneNumber
+          );
+          recoveryRequest = {
+            ...(recoveryRequest ?? {
+              id: randomUUID(),
+              buildingId: parsed.buildingId,
+              houseNumber: parsed.houseNumber.trim().toUpperCase(),
+              phoneNumber: challenge.phoneNumber,
+              status: "pending" as const
+            }),
+            requestedAt: new Date().toISOString(),
+            note: "Resident requested password reset by SMS verification code.",
+            challengeId: challenge.id
+          };
+          rememberResidentPasswordRecoveryRequest(recoveryRequest);
+        }
         if (!smsNotificationService.isEnabled()) {
           await userAccountService.invalidateResidentAccessChallenge(challenge.id);
+          if (recoveryRequest) {
+            rememberResidentPasswordRecoveryRequest({
+              ...recoveryRequest,
+              note: "Reset requested; SMS is not configured. Manual follow-up needed."
+            });
+          }
         } else {
           try {
             await smsNotificationService.send({
               to: challenge.phoneNumber,
-              message: `${BRAND_NAME} verification code: ${challenge.code}. It expires in 10 minutes. Do not share this code.`,
-              tag: `resident-access-${Date.now()}`
+              message,
+              tag
+            });
+            outboundMessageService.record({
+              provider: smsNotificationService.getProvider(),
+              source: "system",
+              category,
+              status: "sent",
+              recipientKind: "room",
+              recipientUserId: challenge.userId,
+              recipientName: challenge.fullName,
+              recipientPhone: challenge.phoneNumber,
+              buildingId: parsed.buildingId,
+              buildingName,
+              houseNumber: parsed.houseNumber,
+              title,
+              body: `${buildingName} ${isPasswordReset ? "Password reset" : "Phone verification"} code sent. It expires in 10 minutes.`,
+              tag
             });
           } catch (error) {
             await userAccountService.invalidateResidentAccessChallenge(challenge.id);
+            if (recoveryRequest) {
+              rememberResidentPasswordRecoveryRequest({
+                ...recoveryRequest,
+                note: "Reset requested; verification SMS failed. Manual follow-up needed."
+              });
+            }
+            outboundMessageService.record({
+              provider: smsNotificationService.getProvider(),
+              source: "system",
+              category,
+              status: "failed",
+              recipientKind: "room",
+              recipientUserId: challenge.userId,
+              recipientName: challenge.fullName,
+              recipientPhone: challenge.phoneNumber,
+              buildingId: parsed.buildingId,
+              buildingName,
+              houseNumber: parsed.houseNumber,
+              title,
+              body: `${buildingName} ${isPasswordReset ? "Password reset" : "Phone verification"} code delivery failed.`,
+              tag,
+              error: error instanceof Error ? error.message : "SMS delivery failed."
+            });
             console.error("Resident access verification SMS failed", error);
           }
         }
@@ -9986,6 +10229,23 @@ async function bootstrap() {
       }
       const parsed = residentAccessCodeVerifySchema.parse(req.body ?? {});
       const session = await userAccountService.completeResidentAccessClaim(parsed);
+      if (parsed.purpose === "password_reset") {
+        const request = [...residentPasswordRecoveryRequests.values()].find(
+          (item) =>
+            item.status === "pending" &&
+            item.buildingId === parsed.buildingId &&
+            item.houseNumber === parsed.houseNumber.trim().toUpperCase() &&
+            item.phoneNumber === normalizeKenyaPhone(parsed.phoneNumber)
+        );
+        if (request) {
+          rememberResidentPasswordRecoveryRequest({
+            ...request,
+            status: "reviewed",
+            reviewedAt: new Date().toISOString(),
+            reviewerNote: "Password reset completed after registered-phone code verification."
+          });
+        }
+      }
       const maxAgeMs = Math.max(0, new Date(session.expiresAt).getTime() - Date.now());
       res.cookie(userSessionCookieName, session.token, buildSessionCookieOptions(req, maxAgeMs));
       return res.json({ data: {
@@ -10535,35 +10795,12 @@ async function bootstrap() {
     return res.json({ data: { signedOut: true } });
   });
 
-  app.post("/api/admin/auth/resident/password-reset", async (req, res, next) => {
-    try {
-      const admin = getAdminSession(req, res, "admin");
-      if (!admin) {
-        return;
-      }
-
-      if (!userAccountService) {
-        return res.status(503).json({
-          error: "User account service unavailable. Database connection is required."
-        });
-      }
-
-      const parsed = residentAdminPasswordResetSchema.parse(req.body);
-      const data = await userAccountService.resetResidentPasswordByTenancy(parsed);
-      return res.json({
-        data,
-        reviewedByRole: admin.role
-      });
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : "Unable to reset resident password";
-      if (message === "TENANCY_NOT_FOUND") {
-        return res.status(404).json({
-          error: "Active tenancy not found for the provided building, house number, and phone."
-        });
-      }
-      return next(error);
-    }
+  app.post("/api/admin/auth/resident/password-reset", async (req, res) => {
+    const admin = getAdminSession(req, res, "admin");
+    if (!admin) return;
+    return res.status(410).json({
+      error: "Admin password resets are disabled. Residents must verify their registered phone and reset their own password."
+    });
   });
 
   app.get(
@@ -10579,6 +10816,7 @@ async function bootstrap() {
           typeof req.query.status === "string" ? req.query.status : undefined;
         const status: ResidentPasswordRecoveryStatus | undefined =
           statusRaw === "pending" ||
+          statusRaw === "reviewed" ||
           statusRaw === "approved" ||
           statusRaw === "rejected"
             ? statusRaw
@@ -10615,12 +10853,6 @@ async function bootstrap() {
           return;
         }
 
-        if (!userAccountService) {
-          return res.status(503).json({
-            error: "User account service unavailable. Database connection is required."
-          });
-        }
-
         const parsed = residentPasswordRecoveryReviewSchema.parse(req.body ?? {});
         const existing = residentPasswordRecoveryRequests.get(req.params.requestId);
         if (!existing) {
@@ -10642,59 +10874,90 @@ async function bootstrap() {
             : undefined;
         const reviewedAt = new Date().toISOString();
 
-        if (parsed.action === "reject") {
-          const updated: ResidentPasswordRecoveryRequestRecord = {
-            ...existing,
-            status: "rejected",
-            reviewedAt,
-            reviewedByRole: admin.role,
-            reviewedByUserId,
-            reviewerNote: parsed.note?.trim() || undefined
-          };
-          rememberResidentPasswordRecoveryRequest(updated);
-          return res.json({
-            data: updated,
-            role: admin.role
-          });
+        const updated: ResidentPasswordRecoveryRequestRecord = {
+          ...existing,
+          status: parsed.action === "review" ? "reviewed" : "rejected",
+          reviewedAt,
+          reviewedByRole: admin.role,
+          reviewedByUserId,
+          reviewerNote: parsed.note?.trim() || undefined
+        };
+        if (parsed.action === "reject" && existing.challengeId && userAccountService) {
+          await userAccountService.invalidateResidentAccessChallenge(existing.challengeId);
+        }
+        rememberResidentPasswordRecoveryRequest(updated);
+        return res.json({ data: updated, role: admin.role });
+      } catch (error) {
+        return next(error);
+      }
+    }
+  );
+
+  app.post(
+    "/api/admin/auth/resident/password-recovery-requests/:requestId/send-instructions",
+    async (req, res, next) => {
+      try {
+        const admin = getAdminSession(req, res, "admin");
+        if (!admin) return;
+        const existing = residentPasswordRecoveryRequests.get(req.params.requestId);
+        if (!existing) {
+          return res.status(404).json({ error: "Password recovery request not found." });
+        }
+        if (!smsNotificationService.isEnabled()) {
+          return res.status(503).json({ error: "SMS is not configured on this server." });
+        }
+        const previousSendAt = existing.instructionsSentAt
+          ? new Date(existing.instructionsSentAt).getTime()
+          : 0;
+        if (previousSendAt && Date.now() - previousSendAt < 5 * 60_000) {
+          return res.status(429).json({ error: "Instructions were sent recently. Wait five minutes before sending again." });
         }
 
+        const building = await store.getBuilding(existing.buildingId);
+        const buildingName = String(building?.name ?? "Housing").replace(/\s+/g, " ").trim();
+        const tag = `admin-reset-instructions-${existing.id}-${Date.now()}`;
+        const message = `${buildingName}: Use Forgot Password at ${createPublicAssetUrl(req, "/")} to reset access. Code goes to your phone; never share it.`;
         try {
-          const reset = await userAccountService.resetResidentPasswordByTenancy({
-            buildingId: existing.buildingId,
-            houseNumber: existing.houseNumber,
-            phoneNumber: existing.phoneNumber,
-            temporaryPassword: parsed.temporaryPassword ?? ""
-          });
-
-          const updated: ResidentPasswordRecoveryRequestRecord = {
+          await smsNotificationService.send({ to: existing.phoneNumber, message, tag });
+          const sentAt = new Date().toISOString();
+          rememberResidentPasswordRecoveryRequest({
             ...existing,
-            status: "approved",
-            reviewedAt,
-            reviewedByRole: admin.role,
-            reviewedByUserId,
-            reviewerNote: parsed.note?.trim() || undefined,
-            temporaryPasswordIssuedAt: reviewedAt
-          };
-          rememberResidentPasswordRecoveryRequest(updated);
-
-          return res.json({
-            data: {
-              request: updated,
-              reset
-            },
-            role: admin.role
+            instructionsSentAt: sentAt,
+            reviewerNote: "Reset instructions sent by SMS."
           });
+          outboundMessageService.record({
+            provider: smsNotificationService.getProvider(),
+            source: "manual",
+            category: "password_reset",
+            status: "sent",
+            recipientKind: "room",
+            recipientPhone: existing.phoneNumber,
+            buildingId: existing.buildingId,
+            buildingName,
+            houseNumber: existing.houseNumber,
+            title: "Password reset instructions",
+            body: message,
+            tag,
+            actor: { role: admin.role }
+          });
+          return res.json({ data: { sentAt } });
         } catch (error) {
-          const message =
-            error instanceof Error
-              ? error.message
-              : "Unable to reset resident password.";
-          if (message === "TENANCY_NOT_FOUND") {
-            return res.status(404).json({
-              error:
-                "Active tenancy not found for the provided building, house number, and phone."
-            });
-          }
+          outboundMessageService.record({
+            provider: smsNotificationService.getProvider(),
+            source: "manual",
+            category: "password_reset",
+            status: "failed",
+            recipientKind: "room",
+            recipientPhone: existing.phoneNumber,
+            buildingId: existing.buildingId,
+            buildingName,
+            houseNumber: existing.houseNumber,
+            title: "Password reset instructions",
+            body: message,
+            tag,
+            actor: { role: admin.role },
+            error: error instanceof Error ? error.message : "SMS delivery failed."
+          });
           throw error;
         }
       } catch (error) {
@@ -10716,6 +10979,7 @@ async function bootstrap() {
           typeof req.query.status === "string" ? req.query.status : undefined;
         const status: AccountPasswordRecoveryStatus | undefined =
           statusRaw === "pending" ||
+          statusRaw === "reviewed" ||
           statusRaw === "approved" ||
           statusRaw === "rejected"
             ? statusRaw
@@ -10752,12 +11016,6 @@ async function bootstrap() {
           return;
         }
 
-        if (!userAccountService) {
-          return res.status(503).json({
-            error: "User account service unavailable. Database connection is required."
-          });
-        }
-
         const parsed = residentPasswordRecoveryReviewSchema.parse(req.body ?? {});
         const existing = accountPasswordRecoveryRequests.get(req.params.requestId);
         if (!existing) {
@@ -10779,62 +11037,94 @@ async function bootstrap() {
             : undefined;
         const reviewedAt = new Date().toISOString();
 
+        const updated: AccountPasswordRecoveryRequestRecord = {
+          ...existing,
+          status: parsed.action === "review" ? "reviewed" : "rejected",
+          reviewedAt,
+          reviewedByRole: admin.role,
+          reviewedByUserId,
+          reviewerNote: parsed.note?.trim() || undefined
+        };
         if (parsed.action === "reject") {
-          const updated: AccountPasswordRecoveryRequestRecord = {
-            ...existing,
-            status: "rejected",
-            reviewedAt,
-            reviewedByRole: admin.role,
-            reviewedByUserId,
-            reviewerNote: parsed.note?.trim() || undefined
-          };
-          rememberAccountPasswordRecoveryRequest(updated);
-          return res.json({
-            data: updated,
-            role: admin.role
-          });
+          accountPasswordRecoveryChallenges.delete(existing.userId);
         }
+        rememberAccountPasswordRecoveryRequest(updated);
+        return res.json({ data: updated, role: admin.role });
+      } catch (error) {
+        return next(error);
+      }
+    }
+  );
 
+  app.post(
+    "/api/admin/auth/account/password-recovery-requests/:requestId/send-instructions",
+    async (req, res, next) => {
+      try {
+        const admin = getAdminSession(req, res, "admin");
+        if (!admin) return;
+        const existing = accountPasswordRecoveryRequests.get(req.params.requestId);
+        if (!existing) {
+          return res.status(404).json({ error: "Password recovery request not found." });
+        }
+        if (!smsNotificationService.isEnabled()) {
+          return res.status(503).json({ error: "SMS is not configured on this server." });
+        }
+        const previousSendAt = existing.instructionsSentAt
+          ? new Date(existing.instructionsSentAt).getTime()
+          : 0;
+        if (previousSendAt && Date.now() - previousSendAt < 5 * 60_000) {
+          return res.status(429).json({ error: "Instructions were sent recently. Wait five minutes before sending again." });
+        }
+        const managedBuildingIds = listCaretakerBuildingIdsForUser(existing.userId);
+        const relatedBuilding = (await store.listBuildings()).find(
+          (building) => building.landlordUserId === existing.userId || managedBuildingIds.has(building.id)
+        );
+        const accountHeading = String(relatedBuilding?.name ?? "Housing account").replace(/\s+/g, " ").trim();
+        const tag = `admin-account-reset-instructions-${existing.id}-${Date.now()}`;
+        const message = `${accountHeading}: Reset at ${createPublicAssetUrl(req, "/landlord/login")} using Forgot Password. Code goes to your phone; never share it.`;
         try {
-          const reset = await userAccountService.resetPasswordByUserId({
-            userId: existing.userId,
-            temporaryPassword: parsed.temporaryPassword ?? "",
-            requirePasswordChange: true
-          });
-
-          const updated: AccountPasswordRecoveryRequestRecord = {
+          await smsNotificationService.send({ to: existing.phone, message, tag });
+          const sentAt = new Date().toISOString();
+          rememberAccountPasswordRecoveryRequest({
             ...existing,
-            status: "approved",
-            reviewedAt,
-            reviewedByRole: admin.role,
-            reviewedByUserId,
-            reviewerNote: parsed.note?.trim() || undefined,
-            temporaryPasswordIssuedAt: reviewedAt
-          };
-          rememberAccountPasswordRecoveryRequest(updated);
-
-          return res.json({
-            data: {
-              request: updated,
-              reset
-            },
-            role: admin.role
+            instructionsSentAt: sentAt,
+            reviewerNote: "Reset instructions sent by SMS."
           });
+          outboundMessageService.record({
+            provider: smsNotificationService.getProvider(),
+            source: "manual",
+            category: "password_reset",
+            status: "sent",
+            recipientKind: "phone",
+            recipientUserId: existing.userId,
+            recipientName: existing.fullName,
+            recipientPhone: existing.phone,
+            buildingId: relatedBuilding?.id,
+            buildingName: relatedBuilding?.name,
+            title: "Password reset instructions",
+            body: message,
+            tag,
+            actor: { role: admin.role }
+          });
+          return res.json({ data: { sentAt } });
         } catch (error) {
-          const message =
-            error instanceof Error
-              ? error.message
-              : "Unable to reset account password.";
-          if (message === "USER_NOT_FOUND") {
-            return res.status(404).json({
-              error: "Account for this recovery request no longer exists."
-            });
-          }
-          if (message === "ACCOUNT_DISABLED") {
-            return res.status(403).json({
-              error: "Account is disabled. Contact support."
-            });
-          }
+          outboundMessageService.record({
+            provider: smsNotificationService.getProvider(),
+            source: "manual",
+            category: "password_reset",
+            status: "failed",
+            recipientKind: "phone",
+            recipientUserId: existing.userId,
+            recipientName: existing.fullName,
+            recipientPhone: existing.phone,
+            buildingId: relatedBuilding?.id,
+            buildingName: relatedBuilding?.name,
+            title: "Password reset instructions",
+            body: message,
+            tag,
+            actor: { role: admin.role },
+            error: error instanceof Error ? error.message : "SMS delivery failed."
+          });
           throw error;
         }
       } catch (error) {
@@ -11299,6 +11589,125 @@ async function bootstrap() {
         },
         role: context.role
       });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.post("/api/landlord/messages/drafts", async (req, res, next) => {
+    try {
+      const context = await resolveLandlordAccessContext(req, res);
+      if (!context) return;
+      const parsed = landlordMessageSendSchema.parse(req.body ?? {});
+      if (parsed.recipientScope !== "room") {
+        return res.status(400).json({ error: "Save drafts for one house at a time." });
+      }
+      const buildingId = String(parsed.buildingId ?? "").trim();
+      const building = buildingId ? await store.getBuilding(buildingId) : null;
+      if (!building) return res.status(404).json({ error: "Building not found." });
+      if (!(await canManageBuildingFromLandlordContext(context, building.id))) {
+        return res.status(403).json({ error: "Building access denied." });
+      }
+      const houseNumber = normalizeHouseNumber(String(parsed.houseNumber ?? ""));
+      const recipients = await listRoomMessageRecipients(building.id, houseNumber);
+      if (recipients.length === 0) {
+        return res.status(404).json({ error: "No active resident phone number was found for this house." });
+      }
+      const body = parsed.message.trim();
+      const title = parsed.title?.trim() || undefined;
+      const composedBody = title ? `${title}: ${body}` : body;
+      if (composedBody.length > 160) return res.status(400).json({ error: "Title and message must fit within 160 characters." });
+      const recipient = recipients[0];
+      const draft = messageDraftService.create({
+        provider: smsNotificationService.getProvider(), source: "manual", category: "general",
+        recipientKind: "room", recipientUserId: recipient.recipientUserId,
+        recipientName: recipient.recipientName, recipientPhone: recipient.recipientPhone,
+        buildingId: building.id, buildingName: building.name, houseNumber,
+        title, body, actor: actorFromLandlordContext(context)
+      });
+      await appStateService?.queueSetJson(MESSAGE_DRAFTS_STATE_KEY, messageDraftService.exportState());
+      const messageCenter = await buildMessageCenterPayload(context, { limit: 100 });
+      return res.status(201).json({ data: { draft: mapOutboundMessageForClient(draft), messageCenter }, role: context.role });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.put("/api/landlord/messages/drafts/:draftId", async (req, res, next) => {
+    try {
+      const context = await resolveLandlordAccessContext(req, res);
+      if (!context) return;
+      const existing = messageDraftService.get(req.params.draftId ?? "");
+      if (!existing) return res.status(404).json({ error: "Message draft not found." });
+      if (!existing.buildingId || !(await canManageBuildingFromLandlordContext(context, existing.buildingId))) {
+        return res.status(403).json({ error: "Building access denied." });
+      }
+      const parsed = landlordMessageDraftUpdateSchema.parse(req.body ?? {});
+      const title = parsed.title?.trim() || undefined;
+      if ((title ? `${title}: ${parsed.message}` : parsed.message).length > 160) {
+        return res.status(400).json({ error: "Title and message must fit within 160 characters." });
+      }
+      const draft = messageDraftService.update(existing.id, { title, body: parsed.message });
+      if (!draft) return res.status(404).json({ error: "Message draft not found." });
+      await appStateService?.queueSetJson(MESSAGE_DRAFTS_STATE_KEY, messageDraftService.exportState());
+      return res.json({ data: { draft: mapOutboundMessageForClient(draft) }, role: context.role });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.post("/api/landlord/messages/drafts/:draftId/send", async (req, res, next) => {
+    try {
+      const context = await resolveLandlordAccessContext(req, res);
+      if (!context) return;
+      if (!smsNotificationService.isEnabled()) return res.status(503).json({ error: "SMS is not set up yet." });
+      const draft = messageDraftService.get(req.params.draftId ?? "");
+      if (!draft) return res.status(404).json({ error: "Message draft not found." });
+      if (!draft.buildingId || !(await canManageBuildingFromLandlordContext(context, draft.buildingId))) {
+        return res.status(403).json({ error: "Building access denied." });
+      }
+      const content = req.body && Object.keys(req.body).length
+        ? landlordMessageDraftUpdateSchema.parse(req.body)
+        : { title: draft.title, message: draft.body };
+      const title = content.title?.trim() || undefined;
+      const text = content.message.trim();
+      const messageBody = title ? `${title}: ${text}` : text;
+      if (messageBody.length > 160) return res.status(400).json({ error: "Title and message must fit within 160 characters." });
+      if (draft.recipientKind !== "room" || !draft.houseNumber) {
+        return res.status(400).json({ error: "This draft is not addressed to a single house." });
+      }
+      const recipients = await listRoomMessageRecipients(draft.buildingId, draft.houseNumber);
+      const recipient = recipients[0];
+      if (!recipient) return res.status(404).json({ error: "No active resident phone number was found for this house. The draft is still saved." });
+      if (draft.recipientUserId && recipient.recipientUserId !== draft.recipientUserId) {
+        return res.status(409).json({ error: "The resident in this house has changed since this draft was created. Review the recipient before sending." });
+      }
+      const tag = `manual-draft-${draft.id}-${randomUUID()}`;
+      const actor = actorFromLandlordContext(context);
+      try {
+        await smsNotificationService.send({ to: recipient.recipientPhone, message: messageBody, tag });
+        outboundMessageService.record({
+          provider: smsNotificationService.getProvider(), source: "manual", category: draft.category,
+          status: "sent", recipientKind: "room", recipientUserId: recipient.recipientUserId,
+          recipientName: recipient.recipientName, recipientPhone: recipient.recipientPhone,
+          buildingId: draft.buildingId, buildingName: recipient.buildingName ?? draft.buildingName,
+          houseNumber: draft.houseNumber, title, body: messageBody, tag, actor
+        });
+        messageDraftService.remove(draft.id);
+        await appStateService?.queueSetJson(MESSAGE_DRAFTS_STATE_KEY, messageDraftService.exportState());
+      } catch (error) {
+        outboundMessageService.record({
+          provider: smsNotificationService.getProvider(), source: "manual", category: draft.category,
+          status: "failed", recipientKind: "room", recipientUserId: recipient.recipientUserId,
+          recipientName: recipient.recipientName, recipientPhone: recipient.recipientPhone,
+          buildingId: draft.buildingId, buildingName: recipient.buildingName ?? draft.buildingName,
+          houseNumber: draft.houseNumber, title, body: messageBody, tag, actor,
+          error: error instanceof Error ? error.message : "SMS delivery failed."
+        });
+        return res.status(502).json({ error: "SMS failed. The draft remains saved so you can edit or retry it." });
+      }
+      const messageCenter = await buildMessageCenterPayload(context, { limit: 100 });
+      return res.json({ data: { sentCount: 1, failedCount: 0, messageCenter }, role: context.role });
     } catch (error) {
       return next(error);
     }
@@ -15456,15 +15865,17 @@ async function bootstrap() {
         paymentAccountReference: buildingPaymentProfile.assignment.accountReference
       });
 
-      userSupportService.enqueueSystemNotifications(session.buildingId, session.houseNumber, [
-        {
-          title: "Rent Payment Received",
-          message: `M-PESA payment ${outcome.event.providerReference} of KSh ${outcome.event.amountKsh.toLocaleString("en-US")} has been posted.`,
-          level: "success",
-          source: "rent",
-          dedupeKey: `rent-payment-${outcome.event.providerReference}`
-        }
-      ]);
+      if (outcome.applied && outcome.snapshot) {
+        userSupportService.enqueueSystemNotifications(session.buildingId, session.houseNumber, [
+          {
+            title: "Rent Payment Received",
+            message: `M-PESA payment KSh ${outcome.event.amountKsh.toLocaleString("en-US")} received. Remaining rent balance: KSh ${outcome.snapshot.balanceKsh.toLocaleString("en-US")}.`,
+            level: "success",
+            source: "rent",
+            dedupeKey: `rent-payment-${outcome.event.providerReference}`
+          }
+        ]);
+      }
 
       const paymentStatus = outcome.snapshot
         ? outcome.snapshot.paymentStatus.toUpperCase()
@@ -16194,7 +16605,7 @@ async function bootstrap() {
           [
             {
               title: "Rent Payment Received",
-              message: `M-PESA payment ${normalized.providerReference} of KSh ${normalized.amountKsh.toLocaleString("en-US")} has been posted to your rent ledger.`,
+              message: `M-PESA payment KSh ${normalized.amountKsh.toLocaleString("en-US")} received. Remaining rent balance: KSh ${(outcome.snapshot?.balanceKsh ?? 0).toLocaleString("en-US")}.`,
               level: "success",
               source: "rent",
               dedupeKey: `rent-payment-${normalized.providerReference}`
@@ -18676,15 +19087,17 @@ async function bootstrap() {
               ? "Bank"
               : "Card";
 
-      userSupportService.enqueueSystemNotifications(buildingId, houseNumber, [
-        {
-          title: "Rent Payment Received",
-          message: `${providerLabel} receipt ${outcome.event.providerReference} of KSh ${outcome.event.amountKsh.toLocaleString("en-US")} recorded: KSh ${(outcome.event.rentAmountKsh ?? outcome.event.amountKsh).toLocaleString("en-US")} rent and KSh ${(outcome.event.depositAmountKsh ?? 0).toLocaleString("en-US")} deposit.`,
-          level: "success",
-          source: "rent",
-          dedupeKey: `rent-payment-${outcome.event.providerReference}`
-        }
-      ]);
+      if (outcome.applied && outcome.snapshot) {
+        userSupportService.enqueueSystemNotifications(buildingId, houseNumber, [
+          {
+            title: "Rent Payment Received",
+            message: `${providerLabel} payment KSh ${outcome.event.amountKsh.toLocaleString("en-US")} received. Rent: KSh ${(outcome.event.rentAmountKsh ?? outcome.event.amountKsh).toLocaleString("en-US")}; deposit: KSh ${(outcome.event.depositAmountKsh ?? 0).toLocaleString("en-US")}. Rent balance: KSh ${outcome.snapshot.balanceKsh.toLocaleString("en-US")}.`,
+            level: "success",
+            source: "rent",
+            dedupeKey: `rent-payment-${outcome.event.providerReference}`
+          }
+        ]);
+      }
 
       await persistRentLedgerStateNow();
       await recordRoomAccountAuditEvent({
@@ -19157,6 +19570,204 @@ async function bootstrap() {
         return res.json({ data: agreement });
       } catch (error) {
         if (error instanceof Error && error.message === "AGREEMENT_NOT_AWAITING_ACKNOWLEDGMENT") return res.status(409).json({ error: "Save the agreement terms and request resident acknowledgment before recording a witness." });
+        return next(error);
+      }
+    }
+  );
+
+  app.put(
+    "/api/landlord/buildings/:buildingId/houses/:houseNumber/resident-phone",
+    async (req, res, next) => {
+      try {
+        const context = await resolveLandlordAccessContext(req, res);
+        if (!context) return;
+        if (context.role === "caretaker") {
+          return res.status(403).json({ error: "Caretaker access is read-only for resident identity details." });
+        }
+        if (!userAccountService) {
+          return res.status(503).json({ error: "User account service unavailable. Database connection is required." });
+        }
+        const buildingId = req.params.buildingId?.trim();
+        const building = buildingId ? await store.getBuilding(buildingId) : null;
+        if (!building) return res.status(404).json({ error: "Building not found." });
+        if (!(await canManageBuildingFromLandlordContext(context, building.id))) {
+          return res.status(403).json({ error: "Building access denied." });
+        }
+        const houseNumber = normalizeHouseNumber(
+          houseNumberQuerySchema.parse({ houseNumber: req.params.houseNumber }).houseNumber
+        );
+        const parsed = landlordResidentPhoneUpdateSchema.parse(req.body ?? {});
+        const result = await userAccountService.updateActiveTenantPhone({
+          buildingId: building.id,
+          houseNumber,
+          phoneNumber: parsed.phoneNumber
+        });
+        await recordRoomAccountAuditEvent({
+          buildingId: building.id,
+          houseNumber,
+          tenancyId: result.tenancyId,
+          action: "resident_phone_updated",
+          summary: "Resident phone number updated by management. Resident sessions and pending verification codes were cleared.",
+          actor: { userId: context.userId, role: context.role, name: context.userSession?.fullName },
+          metadata: { phoneChanged: true }
+        });
+        return res.json({ data: { phoneNumber: result.phoneNumber }, role: context.role });
+      } catch (error) {
+        if (error instanceof Error && error.message === "PHONE_ALREADY_EXISTS") {
+          return res.status(409).json({ error: "That phone number is already assigned to another account." });
+        }
+        if (error instanceof Error && error.message === "ACTIVE_TENANT_NOT_FOUND") {
+          return res.status(404).json({ error: "No active resident was found in this house." });
+        }
+        return next(error);
+      }
+    }
+  );
+
+  app.put(
+    "/api/landlord/buildings/:buildingId/houses/:houseNumber/payment-day",
+    async (req, res, next) => {
+      try {
+        const context = await resolveLandlordAccessContext(req, res);
+        if (!context) return;
+        if (context.role === "caretaker") {
+          return res.status(403).json({ error: "Caretaker access is read-only for rent setup." });
+        }
+        if (!repositoryContext.prisma) {
+          return res.status(503).json({ error: "Changing the rent payment day requires the database." });
+        }
+
+        const buildingId = req.params.buildingId?.trim();
+        const building = buildingId ? await store.getBuilding(buildingId) : null;
+        if (!building) return res.status(404).json({ error: "Building not found." });
+        if (!(await canManageBuildingFromLandlordContext(context, building.id))) {
+          return res.status(403).json({ error: "Building access denied." });
+        }
+        const houseNumber = normalizeHouseNumber(
+          houseNumberQuerySchema.parse({ houseNumber: req.params.houseNumber }).houseNumber
+        );
+        if (!(building.houseNumbers ?? []).some((item) => normalizeHouseNumber(item) === houseNumber)) {
+          return res.status(404).json({ error: "House not found in this building." });
+        }
+        const { paymentDueDay } = landlordHousePaymentDayUpdateSchema.parse(req.body ?? {});
+        const beforeRows = await buildLandlordUtilityRegistryRows(building.id, [houseNumber]);
+        const before = beforeRows.find((item) => normalizeHouseNumber(item.houseNumber) === houseNumber);
+        const previousPaymentDueDay = normalizeOptionalRentDueDay(before?.configuredPaymentDueDay);
+        const actor = actorFromLandlordContext(context);
+
+        await repositoryContext.prisma.roomRentDefault.upsert({
+          where: { buildingId_houseNumber: { buildingId: building.id, houseNumber } },
+          update: {
+            paymentDueDay,
+            updatedByRole: context.role,
+            updatedByUserId: context.userId ?? null
+          },
+          create: {
+            buildingId: building.id,
+            houseNumber,
+            paymentDueDay,
+            active: true,
+            updatedByRole: context.role,
+            updatedByUserId: context.userId ?? null
+          }
+        });
+
+        const tenancy = await repositoryContext.prisma.tenancy.findFirst({
+          where: { buildingId: building.id, active: true, unit: { houseNumber, isActive: true } },
+          include: {
+            user: { select: { id: true, fullName: true, phone: true } },
+            agreement: { select: { tenancyId: true } }
+          },
+          orderBy: { createdAt: "desc" }
+        });
+        if (tenancy?.agreement) {
+          await repositoryContext.prisma.tenantAgreement.update({
+            where: { tenancyId: tenancy.id },
+            data: { paymentDueDay }
+          });
+        }
+
+        const refreshedRows = await buildLandlordUtilityRegistryRows(building.id, [houseNumber]);
+        const refreshed = refreshedRows.find((item) => normalizeHouseNumber(item.houseNumber) === houseNumber);
+        const existingRent = rentLedgerService.getRentDue(building.id, houseNumber);
+        if (existingRent) {
+          rentLedgerService.upsertRentDue(building.id, houseNumber, {
+            monthlyRentKsh: existingRent.monthlyRentKsh,
+            balanceKsh: existingRent.balanceKsh,
+            dueDate: withDueDay(existingRent.dueDate, paymentDueDay),
+            note: existingRent.note
+          });
+          await persistRentLedgerStateNow();
+        } else if (
+          refreshed?.hasActiveResident &&
+          refreshed.rentEnabled &&
+          Number(refreshed.configuredMonthlyRentKsh ?? 0) > 0
+        ) {
+          const monthlyRentKsh = Math.round(Number(refreshed.configuredMonthlyRentKsh));
+          rentLedgerService.upsertRentDue(building.id, houseNumber, {
+            monthlyRentKsh,
+            balanceKsh: monthlyRentKsh,
+            dueDate: buildRentDueDateForChargeStart(paymentDueDay),
+            note: `Rent payment day set for ${building.name} ${houseNumber}.`
+          });
+          await persistRentLedgerStateNow();
+        }
+
+        await recordRoomAccountAuditEvent({
+          buildingId: building.id,
+          houseNumber,
+          tenancyId: tenancy?.id,
+          action: "rent.payment_day.updated",
+          summary: `Monthly rent payment day set to ${paymentDueDay}.`,
+          actor,
+          metadata: { previousPaymentDueDay: previousPaymentDueDay ?? null, paymentDueDay }
+        });
+
+        let smsStatus: "sent" | "failed" | "not_configured" | "no_resident" | "unchanged" = "unchanged";
+        let message: string | undefined;
+        if (previousPaymentDueDay !== paymentDueDay) {
+          if (!tenancy) {
+            smsStatus = "no_resident";
+          } else if (!smsNotificationService.isEnabled()) {
+            smsStatus = "not_configured";
+          } else {
+            const ordinal = paymentDueDay % 100 >= 11 && paymentDueDay % 100 <= 13
+              ? `${paymentDueDay}th`
+              : `${paymentDueDay}${paymentDueDay % 10 === 1 ? "st" : paymentDueDay % 10 === 2 ? "nd" : paymentDueDay % 10 === 3 ? "rd" : "th"}`;
+            const dueText = paymentDueDay > 28
+              ? `Rent is due on the ${ordinal} of each month, or the last day in shorter months.`
+              : `Rent is due on the ${ordinal} of each month.`;
+            message = `${building.name.slice(0, 60)}\n${dueText}`;
+            const tag = `rent-due-day-${building.id}-${houseNumber}-${randomUUID()}`;
+            try {
+              await smsNotificationService.send({ to: tenancy.user.phone, message, tag });
+              smsStatus = "sent";
+              outboundMessageService.record({
+                provider: smsNotificationService.getProvider(), source: "manual", category: "rent_due_day",
+                status: "sent", recipientKind: "room", recipientUserId: tenancy.user.id,
+                recipientName: tenancy.user.fullName, recipientPhone: tenancy.user.phone,
+                buildingId: building.id, buildingName: building.name, houseNumber,
+                title: "Rent payment day", body: message, tag, actor
+              });
+            } catch (error) {
+              smsStatus = "failed";
+              outboundMessageService.record({
+                provider: smsNotificationService.getProvider(), source: "manual", category: "rent_due_day",
+                status: "failed", recipientKind: "room", recipientUserId: tenancy.user.id,
+                recipientName: tenancy.user.fullName, recipientPhone: tenancy.user.phone,
+                buildingId: building.id, buildingName: building.name, houseNumber,
+                title: "Rent payment day", body: message, tag, actor,
+                error: error instanceof Error ? error.message : "SMS delivery failed."
+              });
+            }
+          }
+        }
+
+        return res.json({
+          data: { buildingId: building.id, houseNumber, paymentDueDay, smsStatus, message },
+          role: context.role
+        });
+      } catch (error) {
         return next(error);
       }
     }

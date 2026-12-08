@@ -905,6 +905,11 @@ body.landlord-simple-manager-role .landlord-side-panel .metrics-panel {
   color: #8c1f1f;
 }
 
+.message-status-pill.is-draft {
+  background: rgba(217, 157, 38, 0.18);
+  color: #71500b;
+}
+
 .message-recipient-cell,
 .message-body-cell {
   display: grid;

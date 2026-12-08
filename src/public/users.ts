@@ -83,6 +83,7 @@ const residentAccessPasswordEl = document.getElementById("resident-access-passwo
 const residentAccessClaimBtnEl = document.getElementById("resident-access-claim-btn");
 const residentLoginBtnEl = document.getElementById("resident-login-btn");
 const residentForgotBtnEl = document.getElementById("resident-forgot-btn");
+let residentPasswordRecoveryMode = false;
 const residentAuthFeedbackEl = document.getElementById("resident-auth-feedback");
 
 const refreshAllBtnEl = document.getElementById("refresh-all-btn");
@@ -4786,7 +4787,7 @@ async function requestResidentPasswordRecovery() {
   residentForgotBtnEl.disabled = true;
 
   try {
-    const response = await requestJson("/api/auth/resident/password-recovery/request", {
+    const response = await requestJson("/api/auth/resident/access-code/request", {
       method: "POST",
       headers: {
         "content-type": "application/json"
@@ -4794,13 +4795,20 @@ async function requestResidentPasswordRecovery() {
       body: JSON.stringify({
         buildingId: payload.buildingId,
         houseNumber: payload.houseNumber,
-        phoneNumber: payload.phoneNumber
+        phoneNumber: payload.phoneNumber,
+        purpose: "password_reset"
       })
     });
 
+    residentPasswordRecoveryMode = true;
+    const passwordLabel = residentAccessPasswordEl.closest("label");
+    if (passwordLabel?.firstChild) passwordLabel.firstChild.textContent = "Choose a new password";
+    residentAccessClaimBtnEl.textContent = "Verify code and reset password";
+    residentAccessClaimFieldsEl.classList.remove("hidden");
+    residentAccessCodeEl.focus();
     showResidentAuthFeedback(
       response.message ??
-        "Recovery request received. Management will share a temporary password after verification.",
+        "If the details match an active tenancy, a verification code has been sent. Enter it with a new password to reset access.",
       "success",
       { reveal: true }
     );
@@ -4877,6 +4885,10 @@ async function loginResident(event) {
 }
 
 async function requestResidentAccessCode() {
+  residentPasswordRecoveryMode = false;
+  const passwordLabel = residentAccessPasswordEl.closest("label");
+  if (passwordLabel?.firstChild) passwordLabel.firstChild.textContent = "Create a portal password";
+  residentAccessClaimBtnEl.textContent = "Verify and open my house";
   clearFeedback();
   clearResidentAuthFeedback();
   const payload = buildResidentAuthPayload();
@@ -4920,7 +4932,14 @@ async function claimResidentAccess() {
     const response = await requestJson("/api/auth/resident/access-code/verify", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ buildingId: payload.buildingId, houseNumber: payload.houseNumber, phoneNumber: payload.phoneNumber, code, password })
+      body: JSON.stringify({
+        buildingId: payload.buildingId,
+        houseNumber: payload.houseNumber,
+        phoneNumber: payload.phoneNumber,
+        code,
+        password,
+        ...(residentPasswordRecoveryMode ? { purpose: "password_reset" } : {})
+      })
     });
     const token = response.data?.token;
     if (!token) throw new Error("Resident session token was not returned.");
@@ -4931,7 +4950,13 @@ async function claimResidentAccess() {
     residentAccessClaimFieldsEl.classList.add("hidden");
     const loaded = await loadResidentSession();
     if (!loaded) throw new Error("Could not restore resident session.");
-    showFeedback(response.message ?? "Phone verified. Your existing house records are linked.", "success");
+    showFeedback(
+      residentPasswordRecoveryMode
+        ? "Your password has been reset. You are signed in."
+        : response.message ?? "Phone verified. Your existing house records are linked.",
+      "success"
+    );
+    residentPasswordRecoveryMode = false;
     await loadTenantData();
   } catch (error) {
     showResidentAuthFeedback(error instanceof Error ? error.message : "Unable to verify phone.", "error", { reveal: true });

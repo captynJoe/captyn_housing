@@ -37,6 +37,11 @@ const landlordForgotIdentifierEl = document.getElementById(
   "landlord-forgot-identifier"
 );
 const landlordForgotBtnEl = document.getElementById("landlord-forgot-btn");
+const landlordResetCodeFieldsEl = document.getElementById("landlord-reset-code-fields");
+const landlordResetCodeEl = document.getElementById("landlord-reset-code");
+const landlordResetNewPasswordEl = document.getElementById("landlord-reset-new-password");
+const landlordResetConfirmPasswordEl = document.getElementById("landlord-reset-confirm-password");
+let accountResetCodeRequested = false;
 
 let managerMode = "";
 
@@ -597,32 +602,45 @@ async function requestPasswordReset(event) {
   event.preventDefault();
   clearAllErrors();
 
-  const identifier = landlordForgotIdentifierEl.value.trim();
-  if (!identifier) {
-    showPanelError(landlordSecondaryErrorEl, "Provide email or phone number.", {
-      reveal: true
-    });
-    return;
-  }
-
   landlordForgotBtnEl.disabled = true;
 
   try {
-    const payload = await requestJson("/api/auth/password-recovery/request", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json"
-      },
-      body: JSON.stringify({
-        identifier
-      })
-    });
+    if (!accountResetCodeRequested) {
+      const identifier = landlordForgotIdentifierEl.value.trim();
+      if (!identifier) {
+        showPanelError(landlordSecondaryErrorEl, "Provide email or phone number.", { reveal: true });
+        return;
+      }
+      const payload = await requestJson("/api/auth/password-recovery/request", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ identifier })
+      });
+      accountResetCodeRequested = true;
+      landlordResetCodeFieldsEl.classList.remove("hidden");
+      landlordForgotBtnEl.textContent = "Reset Password";
+      landlordResetCodeEl.focus();
+      setStatus(payload.message ?? "If the account is eligible, a password reset code has been sent to its registered phone.");
+      return;
+    }
 
+    const code = String(landlordResetCodeEl.value ?? "").trim();
+    const newPassword = String(landlordResetNewPasswordEl.value ?? "");
+    const confirmPassword = String(landlordResetConfirmPasswordEl.value ?? "");
+    if (!/^\d{6}$/.test(code)) throw new Error("Enter the 6-digit code sent to your registered phone.");
+    if (newPassword.length < 8) throw new Error("New password must be at least 8 characters.");
+    if (newPassword !== confirmPassword) throw new Error("New passwords do not match.");
+
+    const payload = await requestJson("/api/auth/password-recovery/verify", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ identifier: landlordForgotIdentifierEl.value.trim(), code, newPassword })
+    });
     landlordForgotFormEl.reset();
-    setStatus(
-      payload.message ??
-        "Recovery request received. Management will verify and contact you."
-    );
+    landlordResetCodeFieldsEl.classList.add("hidden");
+    landlordForgotBtnEl.textContent = "Send Reset Code";
+    accountResetCodeRequested = false;
+    setStatus(payload.message ?? "Password reset. You can now sign in with your new password.");
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Unable to submit recovery request.";

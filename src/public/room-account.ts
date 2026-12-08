@@ -58,6 +58,12 @@ const OPEN_ENDED_BILLING_MONTH = "2099-12";
 const roomBillingHoldSubmitEl = document.getElementById("room-billing-hold-submit");
 const roomBillingHoldsEl = document.getElementById("room-billing-holds");
 const roomManagementStatusEl = document.getElementById("room-management-status");
+const roomResidentPhoneFormEl = document.getElementById("room-resident-phone-form");
+const roomResidentPhoneStatusEl = document.getElementById("room-resident-phone-status");
+const roomResidentPhoneSubmitEl = document.getElementById("room-resident-phone-submit");
+const roomPaymentDayFormEl = document.getElementById("room-payment-day-form");
+const roomPaymentDayStatusEl = document.getElementById("room-payment-day-status");
+const roomPaymentDaySubmitEl = document.getElementById("room-payment-day-submit");
 const roomAgreementFormEl = document.getElementById("room-agreement-form");
 const roomAgreementStateEl = document.getElementById("room-agreement-state");
 const roomAgreementSubmitEl = document.getElementById("room-agreement-submit");
@@ -1473,6 +1479,38 @@ function renderManagementForms(payload) {
   const canEditAgreement = canEditTenantDetails(payload);
   const canEditRent = canEditRentSetup();
 
+  if (roomResidentPhoneFormEl instanceof HTMLFormElement) {
+    setFormFieldValue(roomResidentPhoneFormEl, "phoneNumber", room.residentPhone ?? "");
+    setFormControlsEnabled(roomResidentPhoneFormEl, canEditAgreement);
+    if (roomResidentPhoneSubmitEl instanceof HTMLButtonElement) {
+      roomResidentPhoneSubmitEl.disabled = !canEditAgreement || state.formSaving;
+    }
+    if (roomResidentPhoneStatusEl instanceof HTMLElement) {
+      roomResidentPhoneStatusEl.textContent = canEditAgreement
+        ? "Changing this number signs the resident out and clears pending verification codes."
+        : "An active resident is required to edit this number.";
+    }
+  }
+
+  if (roomPaymentDayFormEl instanceof HTMLFormElement) {
+    setFormFieldValue(
+      roomPaymentDayFormEl,
+      "paymentDueDay",
+      optionalNumberToInputString(
+        room.configuredPaymentDueDay ?? room.paymentDueDay ?? room.buildingDefaultRentDueDay
+      )
+    );
+    setFormControlsEnabled(roomPaymentDayFormEl, canEditRentSetup());
+    if (roomPaymentDaySubmitEl instanceof HTMLButtonElement) {
+      roomPaymentDaySubmitEl.disabled = !canEditRentSetup() || state.formSaving;
+    }
+    if (roomPaymentDayStatusEl instanceof HTMLElement) {
+      roomPaymentDayStatusEl.textContent = room.hasActiveResident
+        ? "Changing this day updates the rent due date and sends the tenant an SMS. Scheduled reminders continue before rent is due."
+        : "No active tenant will be messaged. After adding a tenant, change the due day to send the notice.";
+    }
+  }
+
   setManagementStatus(
     hasActiveResident
       ? "Edit the resident profile and rent setup from this house account."
@@ -2185,6 +2223,7 @@ function setRoomFormsSaving(saving) {
   const rentEnabled = !saving && canEditRentSetup();
   setFormControlsEnabled(roomAgreementFormEl, tenantEnabled);
   setFormControlsEnabled(roomRentSetupFormEl, rentEnabled);
+  setFormControlsEnabled(roomPaymentDayFormEl, rentEnabled);
   setFormControlsEnabled(roomPaymentArrangementFormEl, rentEnabled && Boolean(state.data?.room?.hasActiveResident) && Number(state.data?.room?.rentBalanceKsh ?? 0) > 0);
   setFormControlsEnabled(roomBalanceAdjustmentFormEl, rentEnabled);
   if (roomAgreementSubmitEl instanceof HTMLButtonElement) {
@@ -2192,6 +2231,9 @@ function setRoomFormsSaving(saving) {
   }
   if (roomRentSetupSubmitEl instanceof HTMLButtonElement) {
     roomRentSetupSubmitEl.disabled = !rentEnabled;
+  }
+  if (roomPaymentDaySubmitEl instanceof HTMLButtonElement) {
+    roomPaymentDaySubmitEl.disabled = !rentEnabled;
   }
   if (roomPaymentArrangementSubmitEl instanceof HTMLButtonElement) {
     roomPaymentArrangementSubmitEl.disabled = !rentEnabled || !state.data?.room?.hasActiveResident || Number(state.data?.room?.rentBalanceKsh ?? 0) <= 0;
@@ -2206,6 +2248,72 @@ function describeMissingFinalizeFields(payload) {
   if (!payload.leaseStartDate) missing.push("lease start date");
   if (!payload.leaseEndDate) missing.push("lease end date");
   return missing;
+}
+
+async function saveResidentPhone(event) {
+  event.preventDefault();
+  if (!(roomResidentPhoneFormEl instanceof HTMLFormElement) || state.formSaving || !canEditTenantDetails()) return;
+  const formData = new FormData(roomResidentPhoneFormEl);
+  const phoneNumber = String(formData.get("phoneNumber") ?? "").trim();
+  if (!phoneNumber) return;
+  setRoomFormsSaving(true);
+  if (roomResidentPhoneStatusEl instanceof HTMLElement) roomResidentPhoneStatusEl.textContent = "Updating resident phone number…";
+  try {
+    await requestJson(
+      `/api/landlord/buildings/${encodeURIComponent(state.buildingId)}/houses/${encodeURIComponent(state.houseNumber)}/resident-phone`,
+      { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ phoneNumber }) }
+    );
+    if (roomResidentPhoneStatusEl instanceof HTMLElement) roomResidentPhoneStatusEl.textContent = "Resident phone number updated. The resident must sign in again using the new number.";
+    await loadRoomAccount();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Unable to update resident phone number.";
+    if (roomResidentPhoneStatusEl instanceof HTMLElement) roomResidentPhoneStatusEl.textContent = message;
+    showError(message);
+  } finally {
+    setRoomFormsSaving(false);
+  }
+}
+
+async function savePaymentDay(event) {
+  event.preventDefault();
+  if (!(roomPaymentDayFormEl instanceof HTMLFormElement) || state.formSaving || !canEditRentSetup()) return;
+  const paymentDueDay = toOptionalNumber(getFormFieldValue(roomPaymentDayFormEl, "paymentDueDay"));
+  if (paymentDueDay == null || paymentDueDay < 1 || paymentDueDay > 31) {
+    if (roomPaymentDayStatusEl instanceof HTMLElement) roomPaymentDayStatusEl.textContent = "Choose a day from 1 to 31.";
+    return;
+  }
+
+  setRoomFormsSaving(true);
+  if (roomPaymentDayStatusEl instanceof HTMLElement) roomPaymentDayStatusEl.textContent = "Saving the rent due day…";
+  try {
+    const result = await requestJson(
+      `/api/landlord/buildings/${encodeURIComponent(state.buildingId)}/houses/${encodeURIComponent(state.houseNumber)}/payment-day`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ paymentDueDay })
+      }
+    );
+    await loadRoomAccount();
+    const smsStatus = result?.data?.smsStatus;
+    const statusText = smsStatus === "sent"
+      ? "Rent due day saved. The tenant was sent an SMS with the date."
+      : smsStatus === "failed"
+        ? "Rent due day saved, but the SMS could not be sent. Check Messages for the failed delivery."
+        : smsStatus === "not_configured"
+          ? "Rent due day saved, but SMS is not configured on the server."
+          : smsStatus === "no_resident"
+            ? "Rent due day saved. No active tenant is in this house to notify."
+            : "Rent due day saved. It was unchanged, so no duplicate SMS was sent.";
+    if (roomPaymentDayStatusEl instanceof HTMLElement) roomPaymentDayStatusEl.textContent = statusText;
+    setManagementStatus(statusText);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Unable to save the rent due day.";
+    if (roomPaymentDayStatusEl instanceof HTMLElement) roomPaymentDayStatusEl.textContent = message;
+    showError(message);
+  } finally {
+    setRoomFormsSaving(false);
+  }
 }
 
 async function saveRoomAgreement(event) {
@@ -2805,6 +2913,8 @@ roomPaymentsBodyEl?.addEventListener("click", handlePaymentActionClick);
 roomBillingHoldScopeEl?.addEventListener("change", syncBillingHoldUtilityVisibility);
 roomBillingHoldFormEl?.addEventListener("submit", createBillingHold);
 roomBillingHoldsEl?.addEventListener("click", handleBillingHoldClick);
+roomResidentPhoneFormEl?.addEventListener("submit", saveResidentPhone);
+roomPaymentDayFormEl?.addEventListener("submit", savePaymentDay);
 roomAgreementFormEl?.addEventListener("submit", saveRoomAgreement);
 roomRentSetupFormEl?.addEventListener("submit", saveRoomRentSetup);
 roomPaymentArrangementFormEl?.addEventListener("submit", savePaymentArrangement);

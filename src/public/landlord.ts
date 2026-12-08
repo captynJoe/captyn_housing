@@ -84,6 +84,8 @@ const messageTitleEl = document.getElementById("message-title");
 const messageBodyEl = document.getElementById("message-body");
 const messageCharacterCountEl = document.getElementById("message-character-count");
 const messageSendBtnEl = document.getElementById("message-send-btn");
+const messageDraftBtnEl = document.getElementById("message-draft-btn");
+const messageDraftCancelBtnEl = document.getElementById("message-draft-cancel-btn");
 const messagesBodyEl = document.getElementById("messages-body");
 const refreshMessagesBtnEl = document.getElementById("refresh-messages");
 const refreshAllBtnEl = document.getElementById("refresh-all-btn");
@@ -768,6 +770,7 @@ const state = {
   ownerNotificationsUnreadCount: 0,
   ownerNotificationsOpen: false,
   messages: [],
+  messageDraftId: "",
   messageCenterSms: {
     enabled: false,
     provider: "",
@@ -1569,13 +1572,24 @@ function updateMessageCharacterCount() {
 function renderMessageCenter() {
   renderMessageCenterBuildingOptions();
   updateMessageCenterRecipientFields();
+  const editingDraft = Boolean(state.messageDraftId);
+  [messageRecipientScopeEl, messageBuildingSelectEl, messageHouseNumberEl].forEach((element) => {
+    if (element instanceof HTMLInputElement || element instanceof HTMLSelectElement) {
+      element.disabled = editingDraft;
+    }
+  });
   updateMessageCharacterCount();
   renderAutomaticMessageRules();
 
   const sms = state.messageCenterSms ?? {};
   const messages = Array.isArray(state.messages) ? state.messages : [];
+  const draftCount = messages.filter((message) => message.status === "draft").length;
   if (messageCenterSummaryEl instanceof HTMLElement) {
-    messageCenterSummaryEl.textContent = sms.enabled ? "" : "SMS is not set up yet.";
+    messageCenterSummaryEl.textContent = !sms.enabled
+      ? `SMS is not set up yet.${draftCount ? ` ${draftCount} unsent draft${draftCount === 1 ? "" : "s"} saved.` : ""}`
+      : draftCount
+        ? `${draftCount} unsent draft${draftCount === 1 ? "" : "s"}. Edit or send when ready.`
+        : "";
   }
 
   if (messageSendBtnEl instanceof HTMLButtonElement) {
@@ -1583,6 +1597,14 @@ function renderMessageCenter() {
     const body = String(messageBodyEl?.value || "").trim();
     const length = title ? `${title}: ${body}`.length : body.length;
     messageSendBtnEl.disabled = !sms.enabled || state.buildings.length === 0 || !body || length > 160;
+    messageSendBtnEl.textContent = state.messageDraftId ? "Send Draft" : "Send SMS";
+  }
+  if (messageDraftBtnEl instanceof HTMLButtonElement) {
+    messageDraftBtnEl.textContent = state.messageDraftId ? "Update Draft" : "Save Draft";
+    messageDraftBtnEl.disabled = String(messageRecipientScopeEl?.value || "room") !== "room" || state.buildings.length === 0;
+  }
+  if (messageDraftCancelBtnEl instanceof HTMLButtonElement) {
+    messageDraftCancelBtnEl.classList.toggle("hidden", !state.messageDraftId);
   }
 
   if (!(messagesBodyEl instanceof HTMLElement)) {
@@ -1590,7 +1612,7 @@ function renderMessageCenter() {
   }
 
   if (messages.length === 0) {
-    messagesBodyEl.innerHTML = '<tr><td colspan="7">No SMS activity yet.</td></tr>';
+    messagesBodyEl.innerHTML = '<tr><td colspan="8">No SMS activity or drafts yet.</td></tr>';
     return;
   }
 
@@ -1618,6 +1640,9 @@ function renderMessageCenter() {
       const error = message.error
         ? `<small>${escapeHtml(message.error)}</small>`
         : `<small>${escapeHtml(message.source || "")}</small>`;
+      const actions = status === "draft"
+        ? `<span class="action-row"><button type="button" data-message-action="edit-draft" data-message-id="${escapeHtml(message.id)}">Edit</button><button type="button" data-message-action="send-draft" data-message-id="${escapeHtml(message.id)}" ${sms.enabled ? "" : "disabled"}>Send Now</button></span>`
+        : "-";
 
       return `
         <tr>
@@ -1639,6 +1664,7 @@ function renderMessageCenter() {
           </td>
           <td>${escapeHtml(sender)}</td>
           <td>${escapeHtml(message.provider || "-")}</td>
+          <td>${actions}</td>
         </tr>
       `;
     })
@@ -2889,9 +2915,12 @@ function getUtilityLedgerBuildingId() {
   return "";
 }
 
-// This month's charges still owed: this month's rent, plus utility bills for
-// this month even once they are past their due date. Older months are not
-// included (they show in the total).
+// This month's charges still owed: this month's rent, plus the utility bills
+// that fall due this month, even once they are past their due date. A bill
+// counts in the month it is DUE, like rent: water is labelled by the month it
+// was used, so November's water (due 5 Dec) belongs with December's rent --
+// matching on the label showed utilities as 0 every time rent rolled over.
+// Older months are not included (they show in the total).
 function getResidentDueThisMonthKsh(resident, utilitySummary = null) {
   const monthKey = currentBillingMonth();
   const houseBills = (Array.isArray(state.bills) ? state.bills : []).filter(
@@ -2901,7 +2930,7 @@ function getResidentDueThisMonthKsh(resident, utilitySummary = null) {
   );
   const utilityThisMonthKsh = state.billsLoaded
     ? houseBills
-        .filter((bill) => String(bill?.billingMonth ?? "") === monthKey)
+        .filter((bill) => monthKeyFromValue(bill?.dueDate || bill?.billingMonth) === monthKey)
         .reduce((sum, bill) => sum + utilityAmount(bill?.balanceKsh), 0)
     : getResidentOperationalCurrentDueKsh(resident, utilitySummary) - getResidentCurrentRentDueKsh(resident);
   return getResidentCurrentRentDueKsh(resident) + Math.max(0, utilityThisMonthKsh);
@@ -5273,6 +5302,110 @@ async function saveAutomaticMessageRules(event) {
   }
 }
 
+async function saveMessageDraft() {
+  clearError();
+  const scope = String(messageRecipientScopeEl?.value || "room");
+  const buildingId = String(messageBuildingSelectEl?.value || "").trim();
+  const houseNumber = String(messageHouseNumberEl?.value || "").trim();
+  const title = String(messageTitleEl?.value || "").trim();
+  const message = String(messageBodyEl?.value || "").trim();
+  if (scope !== "room") {
+    showError("Message drafts can currently be saved for one house at a time.");
+    return;
+  }
+  if (!buildingId || !houseNumber || !message) {
+    showError("Choose a building and house, then enter a message before saving the draft.");
+    return;
+  }
+  if (messageDraftBtnEl instanceof HTMLButtonElement) messageDraftBtnEl.disabled = true;
+  try {
+    const url = state.messageDraftId
+      ? `/api/landlord/messages/drafts/${encodeURIComponent(state.messageDraftId)}`
+      : "/api/landlord/messages/drafts";
+    const payload = await requestJson(url, {
+      method: state.messageDraftId ? "PUT" : "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(state.messageDraftId
+        ? { title, message }
+        : { recipientScope: "room", buildingId, houseNumber, title, message })
+    });
+    if (payload.data?.draft?.id) state.messageDraftId = payload.data.draft.id;
+    if (payload.data?.messageCenter) setMessageCenterData(payload.data.messageCenter);
+    else await loadMessageCenter();
+    renderMessageCenter();
+    setStatus("Draft saved. It has not been sent.");
+  } catch (error) {
+    handleLandlordError(error, "Unable to save message draft.");
+  } finally {
+    if (messageDraftBtnEl instanceof HTMLButtonElement) {
+      messageDraftBtnEl.disabled = String(messageRecipientScopeEl?.value || "room") !== "room" || state.buildings.length === 0;
+    }
+  }
+}
+
+async function sendMessageDraft(draftId, editedContent) {
+  const id = String(draftId ?? "").trim();
+  if (!id) return;
+  try {
+    const payload = await requestJson(`/api/landlord/messages/drafts/${encodeURIComponent(id)}/send`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(editedContent ?? {})
+    });
+    state.messageDraftId = "";
+    if (payload.data?.messageCenter) setMessageCenterData(payload.data.messageCenter);
+    else await loadMessageCenter();
+    renderMessageCenter();
+    if (messageBodyEl instanceof HTMLTextAreaElement) messageBodyEl.value = "";
+    if (messageTitleEl instanceof HTMLInputElement) messageTitleEl.value = "";
+    updateMessageCharacterCount();
+    setStatus("SMS sent from the saved draft.");
+  } catch (error) {
+    handleLandlordError(error, "Unable to send the saved draft. It remains saved if delivery failed.");
+  }
+}
+
+function editMessageDraft(draft) {
+  if (!draft || draft.status !== "draft") return;
+  state.messageDraftId = String(draft.id ?? "");
+  state.selectedMessageBuildingId = String(draft.buildingId ?? "");
+  if (messageRecipientScopeEl instanceof HTMLSelectElement) messageRecipientScopeEl.value = "room";
+  renderMessageCenterBuildingOptions();
+  if (messageBuildingSelectEl instanceof HTMLSelectElement) messageBuildingSelectEl.value = state.selectedMessageBuildingId;
+  if (messageHouseNumberEl instanceof HTMLInputElement) messageHouseNumberEl.value = String(draft.houseNumber ?? "");
+  if (messageTitleEl instanceof HTMLInputElement) messageTitleEl.value = String(draft.title ?? "");
+  if (messageBodyEl instanceof HTMLTextAreaElement) messageBodyEl.value = String(draft.body ?? "");
+  updateMessageCenterRecipientFields();
+  renderMessageCenter();
+  setStatus(`Editing the draft for ${draft.buildingName || "the selected building"}, house ${draft.houseNumber}.`);
+  messageCenterFormEl?.scrollIntoView({ behavior: "smooth", block: "center" });
+  messageBodyEl?.focus({ preventScroll: true });
+}
+
+function handleMessageDraftAction(event) {
+  const button = event.target instanceof Element
+    ? event.target.closest("button[data-message-action]")
+    : null;
+  if (!(button instanceof HTMLButtonElement)) return;
+  const id = String(button.dataset.messageId ?? "");
+  const action = String(button.dataset.messageAction ?? "");
+  const draft = state.messages.find((item) => item.id === id && item.status === "draft");
+  if (action === "edit-draft") {
+    editMessageDraft(draft);
+  } else if (action === "send-draft") {
+    void sendMessageDraft(id);
+  }
+}
+
+function cancelMessageDraftEdit() {
+  state.messageDraftId = "";
+  if (messageTitleEl instanceof HTMLInputElement) messageTitleEl.value = "";
+  if (messageBodyEl instanceof HTMLTextAreaElement) messageBodyEl.value = "";
+  renderMessageCenter();
+  updateMessageCharacterCount();
+  setStatus("Draft edit cancelled. The saved draft remains in Messages.");
+}
+
 async function submitMessageCenter(event) {
   event.preventDefault();
   clearError();
@@ -5292,6 +5425,11 @@ async function submitMessageCenter(event) {
 
   if (messageLength > 160) {
     showError("Keep the title and message within 160 characters combined.");
+    return;
+  }
+
+  if (state.messageDraftId) {
+    await sendMessageDraft(state.messageDraftId, { title, message });
     return;
   }
 
@@ -16214,6 +16352,7 @@ landlordNotificationsReadBtnEl?.addEventListener("click", () => {
 
 messageRecipientScopeEl?.addEventListener("change", () => {
   updateMessageCenterRecipientFields();
+  renderMessageCenter();
 });
 
 messageTemplateSelectEl?.addEventListener("change", applyMessageTemplate);
@@ -16243,6 +16382,13 @@ messageTitleEl?.addEventListener("input", () => {
 messageCenterFormEl?.addEventListener("submit", (event) => {
   void submitMessageCenter(event);
 });
+
+messageDraftBtnEl?.addEventListener("click", () => {
+  void saveMessageDraft();
+});
+
+messageDraftCancelBtnEl?.addEventListener("click", cancelMessageDraftEdit);
+messagesBodyEl?.addEventListener("click", handleMessageDraftAction);
 
 messageRulesFormEl?.addEventListener("submit", (event) => {
   void saveAutomaticMessageRules(event);

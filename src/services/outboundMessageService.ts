@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 export type OutboundMessageChannel = "sms";
 export type OutboundMessageSource = "system" | "manual";
-export type OutboundMessageStatus = "sent" | "failed";
+export type OutboundMessageStatus = "sent" | "failed" | "draft";
 export type OutboundMessageRecipientKind = "phone" | "room" | "building";
 
 export interface OutboundMessageActor {
@@ -64,7 +64,7 @@ function normalizeIsoDate(value: unknown): string {
 }
 
 function normalizeStatus(value: unknown): OutboundMessageStatus {
-  return value === "failed" ? "failed" : "sent";
+  return value === "draft" ? "draft" : value === "failed" ? "failed" : "sent";
 }
 
 function normalizeRecipientKind(value: unknown): OutboundMessageRecipientKind {
@@ -116,7 +116,7 @@ function normalizeMessageRecord(value: unknown): OutboundMessageRecord | null {
         }
       : undefined,
     createdAt,
-    sentAt: item.sentAt ? normalizeIsoDate(item.sentAt) : status === "sent" ? createdAt : undefined,
+      sentAt: item.sentAt ? normalizeIsoDate(item.sentAt) : status === "sent" ? createdAt : undefined,
     failedAt:
       item.failedAt ? normalizeIsoDate(item.failedAt) : status === "failed" ? createdAt : undefined
   };

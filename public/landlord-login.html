@@ -200,7 +200,7 @@
         <form id="landlord-forgot-form" class="package-card">
           <h2 style="margin: 0;">Forgot Password</h2>
           <p class="status-text">
-            Enter email or phone. Management will verify identity and issue a temporary password.
+            Enter your account email or phone. A reset code will be sent to your registered phone.
           </p>
           <label>
             Email or Phone
@@ -213,7 +213,21 @@
               required
             />
           </label>
-          <button id="landlord-forgot-btn" type="submit">Request Reset</button>
+          <div id="landlord-reset-code-fields" class="hidden">
+            <label>
+              SMS Reset Code
+              <input id="landlord-reset-code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="6-digit code" />
+            </label>
+            <label>
+              New Password
+              <input id="landlord-reset-new-password" type="password" minlength="8" maxlength="128" autocomplete="new-password" placeholder="At least 8 characters" />
+            </label>
+            <label>
+              Confirm New Password
+              <input id="landlord-reset-confirm-password" type="password" minlength="8" maxlength="128" autocomplete="new-password" placeholder="Repeat new password" />
+            </label>
+          </div>
+          <button id="landlord-forgot-btn" type="submit">Send Reset Code</button>
         </form>
         <section
           id="landlord-secondary-error"

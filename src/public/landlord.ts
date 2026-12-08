@@ -71,6 +71,8 @@ const messageRuleLateFeesEl = document.getElementById("message-rule-late-fees");
 const messageRuleMeterReadingsEl = document.getElementById("message-rule-meter-readings");
 const messageRulesSaveBtnEl = document.getElementById("message-rules-save-btn");
 const messageCenterFormEl = document.getElementById("message-center-form");
+const messageTemplateSelectEl = document.getElementById("message-template-select");
+const messageRecipientSummaryEl = document.getElementById("message-recipient-summary");
 const messageRecipientScopeEl = document.getElementById("message-recipient-scope");
 const messageBuildingFieldEl = document.getElementById("message-building-field");
 const messageBuildingSelectEl = document.getElementById("message-building-select");
@@ -1467,6 +1469,44 @@ function renderAutomaticMessageRules() {
   }
 }
 
+const MESSAGE_TEMPLATES = {
+  rent_reminder: {
+    title: "Rent reminder",
+    body: "Reminder: rent is due. Please make payment and share confirmation. If already paid, please disregard."
+  },
+  payment_received: {
+    title: "Payment received",
+    body: "Your payment has been received and your account updated. Thank you."
+  },
+  utility_reminder: {
+    title: "Utility bill reminder",
+    body: "Your utility bill is ready. Please check the amount and due date in your resident account."
+  },
+  meter_reading: {
+    title: "Meter reading update",
+    body: "Your latest meter reading has been recorded. Please check your resident account for the updated bill."
+  },
+  late_fee: {
+    title: "Late fee notice",
+    body: "A late fee has been added to your outstanding rent balance. Please review your account or contact management."
+  },
+  maintenance: {
+    title: "Maintenance update",
+    body: "Management has an update about maintenance at your house. Please contact us if you need more details."
+  }
+};
+
+function applyMessageTemplate() {
+  const templateKey = String(messageTemplateSelectEl?.value || "");
+  const template = Object.prototype.hasOwnProperty.call(MESSAGE_TEMPLATES, templateKey)
+    ? MESSAGE_TEMPLATES[templateKey as keyof typeof MESSAGE_TEMPLATES]
+    : null;
+  if (!template) return;
+  if (messageTitleEl instanceof HTMLInputElement) messageTitleEl.value = template.title;
+  if (messageBodyEl instanceof HTMLTextAreaElement) messageBodyEl.value = template.body;
+  updateMessageCharacterCount();
+}
+
 function updateMessageCenterRecipientFields() {
   const scope = String(messageRecipientScopeEl?.value || "room");
   const caretaker = isCaretakerRole();
@@ -1494,6 +1534,20 @@ function updateMessageCenterRecipientFields() {
   if (messagePhoneNumberEl instanceof HTMLInputElement) {
     messagePhoneNumberEl.required = nextScope === "phone";
   }
+
+  if (messageRecipientSummaryEl instanceof HTMLElement) {
+    const buildingName = getBuildingDisplayNameById(
+      String(messageBuildingSelectEl?.value || state.selectedMessageBuildingId || ""),
+      "the selected building"
+    );
+    const houseNumber = String(messageHouseNumberEl?.value || "").trim();
+    const phoneNumber = String(messagePhoneNumberEl?.value || "").trim();
+    messageRecipientSummaryEl.textContent = nextScope === "building"
+      ? `This sends to all active tenants in ${buildingName}.`
+      : nextScope === "phone"
+        ? (phoneNumber ? `This sends to ${phoneNumber}.` : "Enter the phone number that should receive this SMS.")
+        : (houseNumber ? `This sends to the active resident in House ${houseNumber} at ${buildingName}.` : `This sends to one house in ${buildingName}. Enter a house number.`);
+  }
 }
 
 function updateMessageCharacterCount() {
@@ -1504,7 +1558,12 @@ function updateMessageCharacterCount() {
   const title = String(messageTitleEl?.value ?? "").trim();
   const body = String(messageBodyEl?.value ?? "").trim();
   const length = title ? `${title}: ${body}`.length : body.length;
+  const overLimit = length > 160;
   messageCharacterCountEl.textContent = `${length}/160`;
+  messageCharacterCountEl.classList.toggle("is-over-limit", overLimit);
+  if (messageSendBtnEl instanceof HTMLButtonElement) {
+    messageSendBtnEl.disabled = !state.messageCenterSms?.enabled || state.buildings.length === 0 || !body || overLimit;
+  }
 }
 
 function renderMessageCenter() {
@@ -1520,7 +1579,10 @@ function renderMessageCenter() {
   }
 
   if (messageSendBtnEl instanceof HTMLButtonElement) {
-    messageSendBtnEl.disabled = !sms.enabled || state.buildings.length === 0;
+    const title = String(messageTitleEl?.value || "").trim();
+    const body = String(messageBodyEl?.value || "").trim();
+    const length = title ? `${title}: ${body}`.length : body.length;
+    messageSendBtnEl.disabled = !sms.enabled || state.buildings.length === 0 || !body || length > 160;
   }
 
   if (!(messagesBodyEl instanceof HTMLElement)) {
@@ -5221,15 +5283,22 @@ async function submitMessageCenter(event) {
   const phoneNumber = String(messagePhoneNumberEl?.value || "").trim();
   const title = String(messageTitleEl?.value || "").trim();
   const message = String(messageBodyEl?.value || "").trim();
+  const messageLength = title ? `${title}: ${message}`.length : message.length;
 
   if (!message) {
     showError("Message is required.");
     return;
   }
 
+  if (messageLength > 160) {
+    showError("Keep the title and message within 160 characters combined.");
+    return;
+  }
+
   if (scope === "building") {
     const buildingName = getBuildingDisplayNameById(buildingId, "this building");
-    const ok = window.confirm(`Send this SMS to all active tenants in ${buildingName}?`);
+    const preview = title ? `${title}: ${message}` : message;
+    const ok = window.confirm(`Send this SMS to all active tenants in ${buildingName}?\n\n${preview}`);
     if (!ok) {
       return;
     }
@@ -5269,6 +5338,9 @@ async function submitMessageCenter(event) {
     if (messageTitleEl instanceof HTMLInputElement) {
       messageTitleEl.value = "";
     }
+    if (messageTemplateSelectEl instanceof HTMLSelectElement) {
+      messageTemplateSelectEl.value = "";
+    }
     updateMessageCharacterCount();
 
     const sent = Number(payload.data?.sentCount ?? 0);
@@ -5281,9 +5353,7 @@ async function submitMessageCenter(event) {
   } catch (error) {
     handleLandlordError(error, "Unable to send SMS.");
   } finally {
-    if (messageSendBtnEl instanceof HTMLButtonElement) {
-      messageSendBtnEl.disabled = !state.messageCenterSms.enabled;
-    }
+    updateMessageCharacterCount();
   }
 }
 
@@ -16146,8 +16216,13 @@ messageRecipientScopeEl?.addEventListener("change", () => {
   updateMessageCenterRecipientFields();
 });
 
+messageTemplateSelectEl?.addEventListener("change", applyMessageTemplate);
+messageHouseNumberEl?.addEventListener("input", updateMessageCenterRecipientFields);
+messagePhoneNumberEl?.addEventListener("input", updateMessageCenterRecipientFields);
+
 messageBuildingSelectEl?.addEventListener("change", () => {
   state.selectedMessageBuildingId = String(messageBuildingSelectEl.value || "").trim();
+  updateMessageCenterRecipientFields();
   state.selectedTicketBuildingId = state.selectedMessageBuildingId;
   if (landlordTicketBuildingSelectEl instanceof HTMLSelectElement) {
     landlordTicketBuildingSelectEl.value = state.selectedMessageBuildingId;

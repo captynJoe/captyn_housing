@@ -842,6 +842,19 @@ body.landlord-simple-manager-role .landlord-side-panel .metrics-panel {
   font-weight: 800;
 }
 
+.message-recipient-summary {
+  margin: -4px 0 0;
+  padding: 10px 12px;
+  border-left: 3px solid #197b78;
+  border-radius: 4px;
+  background: rgba(25, 123, 120, 0.08);
+}
+
+#message-character-count.is-over-limit {
+  color: #a3312c;
+  font-weight: 800;
+}
+
 .message-center-compose-actions {
   display: flex;
   align-items: center;

@@ -713,6 +713,14 @@
                 <input id="message-rule-overdue-notices" type="checkbox" />
                 Overdue notices
               </label>
+              <label class="checkbox-row">
+                <input id="message-rule-late-fees" type="checkbox" />
+                Late fee applied
+              </label>
+              <label class="checkbox-row">
+                <input id="message-rule-meter-readings" type="checkbox" />
+                Meter reading recorded
+              </label>
             </div>
             <div class="message-center-compose-actions">
               <button id="message-rules-save-btn" type="submit">Save</button>
@@ -1621,7 +1629,20 @@
           <form id="message-center-form" class="package-card message-center-compose">
             <div class="section-head message-center-rules-head">
               <h4>Send SMS</h4>
-                          </div>
+              <p class="status-text">Choose a starting template, then review and edit it before sending.</p>
+            </div>
+            <label>
+              Quick template
+              <select id="message-template-select">
+                <option value="">Write a custom message</option>
+                <option value="rent_reminder">Rent reminder</option>
+                <option value="payment_received">Payment received</option>
+                <option value="utility_reminder">Utility bill reminder</option>
+                <option value="meter_reading">Meter reading update</option>
+                <option value="late_fee">Late fee notice</option>
+                <option value="maintenance">Maintenance update</option>
+              </select>
+            </label>
             <div class="inline-fields compact-fields">
               <label>
                 Send To
@@ -1654,6 +1675,7 @@
                 />
               </label>
             </div>
+            <p id="message-recipient-summary" class="message-recipient-summary status-text" aria-live="polite">This sends to one house.</p>
             <label>
               Title / Purpose
               <input

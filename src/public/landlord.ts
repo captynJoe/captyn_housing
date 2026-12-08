@@ -1481,6 +1481,10 @@ const MESSAGE_TEMPLATES = {
     title: "Payment received",
     body: "Your payment is recorded. View your updated account: https://housing.captyn.shop"
   },
+  deposit_request: {
+    title: "Deposit request",
+    body: "Please pay your agreed security deposit of KSh [AMOUNT] by [DATE]. Use [PAYMENT METHOD] and share proof of payment. Contact management if already paid."
+  },
   utility_reminder: {
     title: "Utility bill reminder",
     body: "Your utility bill is ready. View amount and due date: https://housing.captyn.shop"

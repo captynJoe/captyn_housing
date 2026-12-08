@@ -6141,6 +6141,12 @@ async function bootstrap() {
       ? await getAutomaticMessageRulesForContext(context, rulesBuildingId)
       : null;
 
+    const messageLimit = Math.min(Math.max(Math.trunc(Number(options.limit ?? 100)), 1), 500);
+    const orderedDrafts = [...drafts].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const orderedSentMessages = [...records]
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, Math.max(0, messageLimit - orderedDrafts.length));
+
     return {
       sms: {
         enabled: smsNotificationService.isEnabled(),
@@ -6148,10 +6154,7 @@ async function bootstrap() {
         senderId: smsNotificationService.getSenderId()
       },
       automaticRules,
-      messages: [...records, ...drafts]
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-        .slice(0, options.limit ?? 100)
-        .map(mapOutboundMessageForClient)
+      messages: [...orderedDrafts, ...orderedSentMessages].map(mapOutboundMessageForClient)
     };
   };
 

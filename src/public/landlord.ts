@@ -1882,6 +1882,12 @@ function setActiveLandlordView(nextView, options = {}) {
     });
   }
 
+  if (targetView === "followup" && (previousView !== "followup" || options.forceLoad) && !options.skipLoad) {
+    void loadLandlordTickets().catch((error) => {
+      handleLandlordError(error, "Unable to load resident issues.");
+    });
+  }
+
   if (targetView === "meters") {
     setActiveMeterWorkspace(activeMeterWorkspace);
   }
@@ -5231,16 +5237,11 @@ async function loadMessageCenter() {
   const params = new URLSearchParams({ limit: "100" });
   if (state.selectedMessageBuildingId) {
     params.set("rulesBuildingId", state.selectedMessageBuildingId);
-    state.selectedTicketBuildingId = state.selectedMessageBuildingId;
-    if (landlordTicketBuildingSelectEl instanceof HTMLSelectElement) {
-      landlordTicketBuildingSelectEl.value = state.selectedMessageBuildingId;
-    }
   }
   const payload = await requestJson(`/api/landlord/messages?${params.toString()}`, {
     cache: "no-store"
   });
   setMessageCenterData(payload.data ?? {});
-  await loadLandlordTickets();
   renderMessageCenter();
 }
 
@@ -12964,7 +12965,7 @@ dashboardActionButtons.forEach((button) => {
         scrollToLandlordSection("applications-section");
         break;
       case "issues":
-        setActiveLandlordView("messages");
+        setActiveLandlordView("followup");
         scrollToLandlordSection("overview-issues-section");
         break;
       case "add-tenant":
@@ -16366,10 +16367,6 @@ messagePhoneNumberEl?.addEventListener("input", updateMessageCenterRecipientFiel
 messageBuildingSelectEl?.addEventListener("change", () => {
   state.selectedMessageBuildingId = String(messageBuildingSelectEl.value || "").trim();
   updateMessageCenterRecipientFields();
-  state.selectedTicketBuildingId = state.selectedMessageBuildingId;
-  if (landlordTicketBuildingSelectEl instanceof HTMLSelectElement) {
-    landlordTicketBuildingSelectEl.value = state.selectedMessageBuildingId;
-  }
   void loadMessageCenter().catch((error) => {
     handleLandlordError(error, "Unable to refresh messages.");
   });

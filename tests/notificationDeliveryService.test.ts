@@ -75,7 +75,7 @@ test("delivers grouped push alerts and billing SMS when resident preferences all
   assert.equal(pushCalls.length, 1);
   assert.equal(pushCalls[0].payload.title, "2 new resident alerts");
   assert.equal(smsCalls.length, 2);
-  assert.match(smsCalls[0].message, /Housing Portal$/);
+  assert.match(smsCalls[0].message, /https:\/\/housing\.captyn\.shop$/);
   assert.equal(smsCalls[0].to, "+254712345678");
   assert.equal(messageLogCalls.length, 2);
   assert.equal(messageLogCalls[0].status, "sent");

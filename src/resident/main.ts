@@ -52,22 +52,6 @@ function watchResidentMode() {
   syncResidentModeClass();
 }
 
-function setAuthHeroCopy() {
-  if (!isVisible(document.getElementById("resident-auth-panel"))) {
-    return;
-  }
-
-  const title = document.getElementById("resident-hero-title");
-  if (title && title.textContent !== "CAPTYN") {
-    title.textContent = "CAPTYN";
-  }
-
-  document.querySelector<HTMLElement>(".portal-copy .resident-auth-kicker")?.remove();
-  document.querySelector<HTMLElement>(".portal-copy .resident-auth-subtitle")?.remove();
-
-  document.querySelector<HTMLElement>(".hero.portal-header .resident-auth-signal-grid")?.remove();
-}
-
 function wrapNodes(wrapper: HTMLElement, nodes: Element[]) {
   nodes.forEach((node) => wrapper.append(node));
 }
@@ -122,20 +106,6 @@ function enhanceAuthForm() {
   form.append(loginCard, accessToggle, accessCard);
 }
 
-function watchAuthHeroCopy() {
-  const title = document.getElementById("resident-hero-title");
-  const authPanel = document.getElementById("resident-auth-panel");
-  if (!title) {
-    return;
-  }
-
-  const applySoon = () => window.requestAnimationFrame(setAuthHeroCopy);
-  new MutationObserver(applySoon).observe(title, { childList: true, subtree: true, characterData: true });
-  if (authPanel) {
-    new MutationObserver(applySoon).observe(authPanel, { attributes: true, attributeFilter: ["class"] });
-  }
-}
-
 function upgradeNavigationLabels() {
   const nav = document.querySelector<HTMLElement>(".hero-workspace-nav");
   if (!nav) {
@@ -181,16 +151,13 @@ function loadLegacyResidentApp() {
 
 async function bootResidentShell() {
   markTypeScriptRuntime();
-  setAuthHeroCopy();
   enhanceAuthForm();
-  watchAuthHeroCopy();
   upgradeNavigationLabels();
   watchResidentMode();
   addLoadedClass();
 
   try {
     await loadLegacyResidentApp();
-    setAuthHeroCopy();
     syncResidentModeClass();
   } catch (error) {
     console.error(error);

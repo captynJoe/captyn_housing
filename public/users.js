@@ -15,7 +15,6 @@ const userMenuToggleEl = document.getElementById("user-menu-toggle");
 const userMenuPanelEl = document.getElementById("user-menu-panel");
 const residentProfileLinkEl = document.getElementById("resident-profile-link");
 const residentBrandEl = document.getElementById("resident-brand");
-const residentHeroTitleEl = document.getElementById("resident-hero-title");
 const residentAuthPanelEl = document.getElementById("resident-auth-panel");
 const residentSessionPanelEl = document.getElementById("resident-session-panel");
 const residentSessionSummaryEl = document.getElementById("resident-session-summary");
@@ -1579,9 +1578,6 @@ function updateResidentBranding() {
     const pageTitle = getResidentPortalTitle(buildingName);
     if (residentBrandEl instanceof HTMLElement) {
         residentBrandEl.textContent = shellBrand;
-    }
-    if (residentHeroTitleEl instanceof HTMLElement) {
-        residentHeroTitleEl.textContent = pageTitle;
     }
     applyDocumentBranding(pageTitle, shellBrand);
 }

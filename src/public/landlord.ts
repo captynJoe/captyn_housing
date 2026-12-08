@@ -1472,27 +1472,27 @@ function renderAutomaticMessageRules() {
 const MESSAGE_TEMPLATES = {
   rent_reminder: {
     title: "Rent reminder",
-    body: "Rent is due. Please pay and check details: https://housing.captyn.shop/resident"
+    body: "Rent is due. Please pay and check details: https://housing.captyn.shop"
   },
   payment_received: {
     title: "Payment received",
-    body: "Your payment is recorded. View your updated account: https://housing.captyn.shop/resident"
+    body: "Your payment is recorded. View your updated account: https://housing.captyn.shop"
   },
   utility_reminder: {
     title: "Utility bill reminder",
-    body: "Your utility bill is ready. View amount and due date: https://housing.captyn.shop/resident"
+    body: "Your utility bill is ready. View amount and due date: https://housing.captyn.shop"
   },
   meter_reading: {
     title: "Meter reading update",
-    body: "Your reading is recorded. View reading and bill: https://housing.captyn.shop/resident"
+    body: "Your reading is recorded. View reading and bill: https://housing.captyn.shop"
   },
   late_fee: {
     title: "Late fee notice",
-    body: "A late fee was applied. View your updated rent balance: https://housing.captyn.shop/resident"
+    body: "A late fee was applied. View your updated rent balance: https://housing.captyn.shop"
   },
   maintenance: {
     title: "Maintenance update",
-    body: "View the maintenance update in your resident account: https://housing.captyn.shop/resident"
+    body: "View the maintenance update in your resident account: https://housing.captyn.shop"
   }
 };
 

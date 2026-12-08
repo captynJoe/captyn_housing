@@ -134,7 +134,7 @@ function allowSmsForCategory(
   return false;
 }
 
-const RESIDENT_PORTAL_URL = "https://housing.captyn.shop/resident";
+const RESIDENT_PORTAL_URL = "https://housing.captyn.shop";
 const RESIDENT_PORTAL_SUFFIX = ` ${RESIDENT_PORTAL_URL}`;
 const RESIDENT_SMS_MAX_LENGTH = 160;
 

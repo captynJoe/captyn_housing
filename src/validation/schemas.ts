@@ -260,15 +260,19 @@ export const landlordMessageSendSchema = z
       nonEmptyString.max(24).optional()
     ),
     phoneNumber: z.preprocess(emptyStringToUndefined, kenyaPhoneSchema.optional()),
+    phoneNumbers: z.array(kenyaPhoneSchema).max(10).optional(),
     title: z.preprocess(emptyStringToUndefined, nonEmptyString.max(48).optional()),
     message: nonEmptyString.max(160)
   })
   .superRefine((value, ctx) => {
-    if (value.recipientScope === "phone" && !value.phoneNumber) {
+    const phoneNumbers = value.phoneNumbers?.length
+      ? value.phoneNumbers
+      : value.phoneNumber ? [value.phoneNumber] : [];
+    if (value.recipientScope === "phone" && phoneNumbers.length === 0) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        path: ["phoneNumber"],
-        message: "Phone number is required."
+        path: ["phoneNumbers"],
+        message: "At least one phone number is required."
       });
     }
 

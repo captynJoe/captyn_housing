@@ -58,26 +58,12 @@ function setAuthHeroCopy() {
   }
 
   const title = document.getElementById("resident-hero-title");
-  if (title && title.textContent !== "CAPTYN Housing") {
-    title.textContent = "CAPTYN Housing";
+  if (title && title.textContent !== "CAPTYN") {
+    title.textContent = "CAPTYN";
   }
 
-  const heroCopy = document.querySelector<HTMLElement>(".portal-copy");
-  if (heroCopy) {
-    heroCopy.querySelector(".resident-auth-signal-grid")?.remove();
-    if (!heroCopy.querySelector(".resident-auth-kicker")) {
-      const kicker = document.createElement("p");
-      kicker.className = "resident-auth-kicker";
-      kicker.textContent = "Resident workspace";
-      heroCopy.prepend(kicker);
-    }
-    if (!heroCopy.querySelector(".resident-auth-subtitle")) {
-      const subtitle = document.createElement("p");
-      subtitle.className = "resident-auth-subtitle";
-      subtitle.textContent = "Check your rent, utility bills, meter readings, and payment history in one place.";
-      heroCopy.append(subtitle);
-    }
-  }
+  document.querySelector<HTMLElement>(".portal-copy .resident-auth-kicker")?.remove();
+  document.querySelector<HTMLElement>(".portal-copy .resident-auth-subtitle")?.remove();
 
   document.querySelector<HTMLElement>(".hero.portal-header .resident-auth-signal-grid")?.remove();
 }

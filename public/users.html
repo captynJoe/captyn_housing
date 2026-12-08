@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>CAPTYN Housing</title>
+    <title>CAPTYN</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -13,18 +13,18 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <meta name="theme-color" content="#2f5d50" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-title" content="CAPTYN Housing" />
+    <meta name="apple-mobile-web-app-title" content="CAPTYN" />
     <link rel="icon" href="/icons/housing-app.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/users.css?v=2501da8bb1" />
     <script src="/captyn-theme.js?v=6944e37fb6"></script>
     <link rel="stylesheet" href="/captyn-theme.css?v=d9fd4fe626" />
-    <link rel="stylesheet" href="/resident-app/assets/resident.css?v=9a725446e1" />
+    <link rel="stylesheet" href="/resident-app/assets/resident.css?v=2026120902" />
   </head>
   <body class="app-loading">
     <div class="ambient" aria-hidden="true"></div>
     <main class="shell">
       <header class="topbar">
-        <a id="resident-brand" class="brand" href="/resident">CAPTYN Housing</a>
+        <a id="resident-brand" class="brand" href="/resident">CAPTYN</a>
         <div class="user-menu">
           <button type="button" class="theme-toggle-btn" data-theme-toggle aria-label="Toggle dark mode">Dark</button>
           <button
@@ -59,7 +59,7 @@
 
       <header class="hero portal-header">
         <div class="portal-copy">
-          <h1 id="resident-hero-title">CAPTYN Housing</h1>
+          <h1 id="resident-hero-title">CAPTYN</h1>
         </div>
 
         <div class="hero-workspace portal-nav" aria-label="Workspace quick navigation">
@@ -88,7 +88,8 @@
 
       <section id="resident-auth-panel" class="panel-card auth-stack">
         <section class="section-head">
-          <h2>Resident access</h2>
+          <h2>Resident workspace</h2>
+          <p>Manage your rent, utility bills, meter readings, and payment history in one place.</p>
         </section>
 
         <form id="resident-auth-form" class="report-form">
@@ -136,7 +137,6 @@
 
           <section class="resident-home-picker">
             <h2>Choose your home</h2>
-            <p>Choose the building and house management assigned to you. They must match your tenant records.</p>
             <div class="field-grid">
               <label>
                 Building
@@ -151,7 +151,6 @@
 
           <section class="resident-claim-access">
             <h3>Already added by management?</h3>
-            <p class="item-details">Verify the phone number above to link your existing tenancy, bills, and payment history. We send a one-time code to that number; no new tenancy is created.</p>
             <div class="action-row">
               <button id="resident-access-code-btn" type="button" class="ghost-btn">Verify phone and claim access</button>
             </div>
@@ -642,7 +641,7 @@
               </section>
               <div class="payments-grid">
                 <details class="resident-other-payment-methods">
-                  <summary>Other payment methods</summary>
+                  <summary><span><strong>More payment options</strong><small>M-PESA and manual channels</small></span><span aria-hidden="true">＋</span></summary>
                 <div class="payments-column">
                   <section class="payment-cluster">
                     <section id="utility-payment-section" class="payment-section mpesa-section">
@@ -921,6 +920,6 @@
       </article>
     </section>
 
-    <script type="module" src="/resident-app/assets/resident.js?v=e5f159eac4"></script>
+    <script type="module" src="/resident-app/assets/resident.js?v=2026120801"></script>
   </body>
 </html>

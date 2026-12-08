@@ -726,13 +726,14 @@ html[data-captyn-ui-runtime="typescript"] body {
   width: min(1260px, calc(100% - 48px));
   margin-top: 8px;
   display: grid;
-  grid-template-columns: minmax(420px, 0.95fr) minmax(420px, 560px);
+  grid-template-columns: minmax(320px, 480px) minmax(420px, 560px);
   grid-template-areas:
     "topbar topbar"
     "hero auth"
     "feedback auth";
   align-items: start;
-  gap: 64px;
+  justify-content: center;
+  gap: 48px;
   min-height: calc(100vh - 24px);
 }
 
@@ -1388,4 +1389,183 @@ html[data-captyn-ui-runtime="typescript"] body {
   .resident-session-mode .payments-history-column {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* Resident workspace refresh: calm desktop sidebar, compact surfaces, clear balance state. */
+@media (min-width: 920px) {
+  .resident-session-mode .shell {
+    display: grid;
+    grid-template-columns: 196px minmax(0, 1fr);
+    align-items: start;
+    column-gap: 22px;
+    row-gap: 14px;
+    max-width: 1320px;
+  }
+
+  .resident-session-mode .topbar {
+    grid-column: 1 / -1;
+  }
+
+  .resident-session-mode .hero.portal-header {
+    grid-column: 1;
+    grid-row: 2 / span 4;
+    position: sticky;
+    top: 82px;
+    align-self: start;
+    display: block;
+    min-height: 0;
+    margin: 0;
+    padding: 12px;
+    border: 1px solid var(--resident-line);
+    border-radius: 16px;
+    background: var(--resident-panel);
+    box-shadow: none;
+  }
+
+  .resident-session-mode .portal-copy { display: none; }
+  .resident-session-mode .hero-workspace {
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+  .resident-session-mode .hero-workspace-label {
+    margin: 2px 8px 8px;
+    color: var(--resident-muted);
+    font-size: 0.68rem;
+    letter-spacing: 0.08em;
+  }
+  .resident-session-mode .hero-workspace-nav {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+  .resident-session-mode .hero-workspace-btn {
+    justify-content: flex-start;
+    min-height: 42px;
+    padding: 0 11px;
+    border-radius: 10px !important;
+    text-align: left;
+    font-size: 0.9rem;
+  }
+  .resident-session-mode #feedback-box,
+  .resident-session-mode #resident-id-notice,
+  .resident-session-mode #resident-layout {
+    grid-column: 2;
+    min-width: 0;
+  }
+  .resident-session-mode #resident-layout { grid-row: 2 / span 4; }
+}
+
+@media (min-width: 681px) and (max-width: 919px) {
+  .resident-session-mode .hero.portal-header {
+    padding: 10px 12px;
+    margin-bottom: 12px;
+  }
+  .resident-session-mode .portal-copy { display: none; }
+  .resident-session-mode .hero-workspace-label { display: none; }
+}
+
+.resident-session-mode .rv-home-updates,
+.resident-session-mode .rv-alert-settings,
+.resident-session-mode .resident-bills-panel,
+.resident-session-mode .resident-payment-report-card {
+  padding: 13px;
+  border-radius: 13px;
+  box-shadow: none;
+}
+.resident-session-mode .resident-bills-panel { gap: 12px; }
+.resident-session-mode .resident-rent-bill,
+.resident-session-mode .resident-utilities-bills { padding-top: 12px; }
+.resident-session-mode .resident-pay-card {
+  gap: 8px;
+  padding: 14px;
+  border-radius: 14px;
+  box-shadow: none;
+}
+.resident-session-mode .resident-pay-card .payment-summary-copy h3 {
+  margin: 3px 0 5px;
+  font-size: clamp(1.35rem, 3vw, 1.8rem);
+  line-height: 1.12;
+}
+.resident-session-mode .resident-pay-card.is-clear {
+  color: #234a3b;
+  background: #eaf5ee;
+  border: 1px solid #cfe5d6;
+}
+.resident-session-mode .resident-pay-card.is-clear .payment-summary-copy h3 { color: #245b43; }
+.resident-session-mode .resident-pay-card.is-clear .payment-summary-copy .subheading,
+.resident-session-mode .resident-pay-card.is-clear .item-details,
+.resident-session-mode .resident-pay-card.is-clear .payment-month-paid { color: #527362; }
+.resident-session-mode .resident-pay-card.is-clear .payment-month-paid { border-color: #cfe5d6; }
+.resident-session-mode .resident-pay-card.is-clear .payment-month-paid strong { color: #245b43; }
+.resident-session-mode .resident-pay-card.is-clear .resident-balance-breakdown { border-color: #cfe5d6; }
+.resident-session-mode .resident-pay-card.is-clear .resident-balance-breakdown > summary { color: #527362; }
+.resident-session-mode .rv-overview .rv-hero.is-clear {
+  background: linear-gradient(135deg, #eff7f0, #e6f2e9);
+  border: 1px solid #d5e8d8;
+  box-shadow: none;
+}
+.resident-session-mode .rv-overview .rv-hero.is-clear .rv-hero-amount { color: #245b43; }
+.resident-session-mode .resident-pay-card.is-review .payment-summary-copy h3 { font-size: 1.28rem; }
+.resident-session-mode .payment-instructions-card,
+.resident-session-mode .resident-other-payment-methods {
+  border: 1px solid var(--resident-line);
+  border-radius: 12px;
+  padding: 0 12px;
+  background: var(--resident-panel);
+}
+.resident-session-mode .payment-instructions-card > summary,
+.resident-session-mode .resident-other-payment-methods > summary {
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  list-style: none;
+}
+.resident-session-mode .payment-instructions-card > summary::-webkit-details-marker,
+.resident-session-mode .resident-other-payment-methods > summary::-webkit-details-marker { display: none; }
+.resident-session-mode .payment-instructions-card > summary strong,
+.resident-session-mode .resident-other-payment-methods > summary strong {
+  display: block;
+  color: var(--resident-ink);
+  font-size: 0.9rem;
+}
+.resident-session-mode .payment-instructions-card > summary small,
+.resident-session-mode .resident-other-payment-methods > summary small {
+  display: block;
+  margin-top: 2px;
+  color: var(--resident-muted);
+  font-size: 0.76rem;
+  font-weight: 500;
+}
+.resident-session-mode .payment-instructions-card > summary > span:last-child,
+.resident-session-mode .resident-other-payment-methods > summary > span:last-child {
+  color: var(--resident-teal-dark);
+  font-size: 1.15rem;
+}
+.resident-session-mode .payment-instructions-card[open],
+.resident-session-mode .resident-other-payment-methods[open] { padding-bottom: 12px; }
+.resident-session-mode .resident-other-payment-methods { border-top: 1px solid var(--resident-line); padding-top: 0; }
+.resident-session-mode .resident-other-payment-methods[open] { display: grid; gap: 10px; }
+.resident-session-mode .payment-instructions-card[open] > summary > span:last-child,
+.resident-session-mode .resident-other-payment-methods[open] > summary > span:last-child { transform: rotate(45deg); }
+.resident-session-mode .resident-payment-report-card { margin-bottom: 10px; }
+
+@media (max-width: 680px) {
+  .resident-session-mode .hero.portal-header {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+  .resident-session-mode .resident-pay-card { padding: 13px; }
 }

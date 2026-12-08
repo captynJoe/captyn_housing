@@ -1514,6 +1514,13 @@ function applyMessageTemplate() {
   updateMessageCharacterCount();
 }
 
+function getMessagePhoneNumbers() {
+  return String(messagePhoneNumberEl?.value || "")
+    .split(/[\n,;]+/)
+    .map((phone) => phone.trim())
+    .filter(Boolean);
+}
+
 function updateMessageCenterRecipientFields() {
   const scope = String(messageRecipientScopeEl?.value || "room");
   const caretaker = isCaretakerRole();
@@ -1538,7 +1545,7 @@ function updateMessageCenterRecipientFields() {
   if (messageHouseNumberEl instanceof HTMLInputElement) {
     messageHouseNumberEl.required = nextScope === "room";
   }
-  if (messagePhoneNumberEl instanceof HTMLInputElement) {
+  if (messagePhoneNumberEl instanceof HTMLTextAreaElement) {
     messagePhoneNumberEl.required = nextScope === "phone";
   }
 
@@ -1548,13 +1555,20 @@ function updateMessageCenterRecipientFields() {
       "the selected building"
     );
     const houseNumber = String(messageHouseNumberEl?.value || "").trim();
-    const phoneNumber = String(messagePhoneNumberEl?.value || "").trim();
+    const phoneNumbers = getMessagePhoneNumbers();
     messageRecipientSummaryEl.textContent = nextScope === "building"
       ? `This sends to all active tenants in ${buildingName}.`
       : nextScope === "phone"
-        ? (phoneNumber ? `This sends to ${phoneNumber}.` : "Enter the phone number that should receive this SMS.")
+        ? phoneNumbers.length > 10
+          ? "Choose no more than 10 phone numbers."
+          : phoneNumbers.length === 1
+            ? `This sends to ${phoneNumbers[0]}.`
+            : phoneNumbers.length > 1
+              ? `This sends to ${phoneNumbers.length} phone numbers.`
+              : "Enter one or more numbers, separated by commas or new lines."
         : (houseNumber ? `This sends to the active resident in House ${houseNumber} at ${buildingName}.` : `This sends to one house in ${buildingName}. Enter a house number.`);
   }
+  updateMessageCharacterCount();
 }
 
 function updateMessageCharacterCount() {
@@ -1569,7 +1583,9 @@ function updateMessageCharacterCount() {
   messageCharacterCountEl.textContent = `${length}/160`;
   messageCharacterCountEl.classList.toggle("is-over-limit", overLimit);
   if (messageSendBtnEl instanceof HTMLButtonElement) {
-    messageSendBtnEl.disabled = !state.messageCenterSms?.enabled || state.buildings.length === 0 || !body || overLimit;
+    const phoneScope = String(messageRecipientScopeEl?.value || "room") === "phone";
+    const phoneNumbers = getMessagePhoneNumbers();
+    messageSendBtnEl.disabled = !state.messageCenterSms?.enabled || state.buildings.length === 0 || !body || overLimit || (phoneScope && (!phoneNumbers.length || phoneNumbers.length > 10));
   }
 }
 
@@ -5418,7 +5434,7 @@ async function submitMessageCenter(event) {
   const scope = String(messageRecipientScopeEl?.value || "room");
   const buildingId = String(messageBuildingSelectEl?.value || "").trim();
   const houseNumber = String(messageHouseNumberEl?.value || "").trim();
-  const phoneNumber = String(messagePhoneNumberEl?.value || "").trim();
+  const phoneNumbers = getMessagePhoneNumbers();
   const title = String(messageTitleEl?.value || "").trim();
   const message = String(messageBodyEl?.value || "").trim();
   const messageLength = title ? `${title}: ${message}`.length : message.length;
@@ -5436,6 +5452,16 @@ async function submitMessageCenter(event) {
   if (state.messageDraftId) {
     await sendMessageDraft(state.messageDraftId, { title, message });
     return;
+  }
+
+  if (scope === "phone" && (phoneNumbers.length === 0 || phoneNumbers.length > 10)) {
+    showError("Enter between 1 and 10 valid phone numbers, separated by commas or new lines.");
+    return;
+  }
+
+  if (scope === "phone" && phoneNumbers.length > 1) {
+    const preview = title ? `${title}: ${message}` : message;
+    if (!window.confirm(`Send this SMS to ${phoneNumbers.length} phone numbers?\n\n${preview}`)) return;
   }
 
   if (scope === "building") {
@@ -5462,7 +5488,7 @@ async function submitMessageCenter(event) {
         recipientScope: scope,
         buildingId,
         houseNumber,
-        phoneNumber,
+        phoneNumbers,
         title,
         message
       })

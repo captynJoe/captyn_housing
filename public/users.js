@@ -1,6 +1,6 @@
 import { initPasswordVisibilityToggles } from "./password-visibility.js?v=29790de3d5";
 import { createUploadedImageGallery, renderSelectedImagePreviews, uploadImageFiles, validateImageFiles } from "./media-upload.js?v=549f6d7675";
-import { applyDocumentBranding, getResidentPortalTitle, getResidentShellBrand } from "./portal-branding.js?v=9b283694b2";
+import { applyDocumentBranding, getResidentPortalTitle, getResidentShellBrand } from "./portal-branding.js?v=2026120801";
 const RESIDENT_TOKEN_KEY = "estatedesk_resident_session_token";
 const RESIDENT_SESSION_TOKEN_KEY = "estatedesk_resident_session_token_session";
 const RESIDENT_REMEMBER_DEVICE_KEY = "estatedesk_resident_remember_device";
@@ -1291,11 +1291,32 @@ function syncResidentPaySummary() {
     const rentOutstanding = pendingReview ? 0 : getRentOutstandingBalance();
     const utilityOutstanding = pendingReview ? 0 : getTotalUtilityOutstandingBalance();
     const totalOutstanding = pendingReview ? 0 : getTotalOutstandingBalance();
+    const isClear = !pendingReview && totalOutstanding <= 0;
+    const payCard = document.querySelector(".resident-pay-card");
+    const homeHero = document.querySelector(".rv-overview .rv-hero");
+    payCard?.classList.toggle("is-clear", isClear);
+    payCard?.classList.toggle("is-review", pendingReview);
+    homeHero?.classList.toggle("is-clear", isClear);
     if (residentPayHeadlineEl instanceof HTMLElement) {
-        residentPayHeadlineEl.textContent = totalOutstanding > 0 ? `${formatCurrency(totalOutstanding)} due` : "Nothing due";
+        residentPayHeadlineEl.textContent = pendingReview
+            ? "Billing under review"
+            : totalOutstanding > 0
+                ? `${formatCurrency(totalOutstanding)} due`
+                : "Nothing due";
+    }
+    if (paymentsSummaryActionEl instanceof HTMLElement) {
+        paymentsSummaryActionEl.textContent = pendingReview
+            ? getPendingReviewBillingMessage()
+            : isClear
+                ? "You’re all caught up. No payment is due right now."
+                : "Choose what to pay, then continue securely.";
     }
     if (residentHomeBalanceEl instanceof HTMLElement) {
-        residentHomeBalanceEl.textContent = totalOutstanding > 0 ? `${formatCurrency(totalOutstanding)} due` : "Nothing due";
+        residentHomeBalanceEl.textContent = pendingReview
+            ? "Billing under review"
+            : totalOutstanding > 0
+                ? `${formatCurrency(totalOutstanding)} due`
+                : "Nothing due";
     }
     if (residentBalanceAdjustedEl instanceof HTMLElement) {
         const adjustment = pendingReview ? null : state.balanceAdjustment;
@@ -1325,7 +1346,7 @@ function syncResidentPaySummary() {
             ? getPendingReviewBillingMessage()
             : totalOutstanding > 0
                 ? `Rent ${formatCurrency(rentOutstanding)} • Utilities ${formatCurrency(utilityOutstanding)}${otherOutstanding > 0 ? ` • Other charges ${formatCurrency(otherOutstanding)}` : ""}`
-                : "Your rent and utility balances are clear right now.";
+                : "You’re all caught up. No rent or utility payment is due right now.";
     }
     if (residentHomeNextDueEl instanceof HTMLElement) {
         residentHomeNextDueEl.textContent = getHomeNextDueMessage(pendingReview, totalOutstanding, rentOutstanding);

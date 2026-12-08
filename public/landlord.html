@@ -1667,13 +1667,14 @@
                 />
               </label>
               <label id="message-phone-field" class="hidden">
-                Phone
-                <input
+                Phone numbers
+                <textarea
                   id="message-phone-number"
-                  type="tel"
-                  maxlength="20"
-                  placeholder="07..."
-                />
+                  rows="2"
+                  maxlength="250"
+                  placeholder="0712345678, 0723456789"
+                ></textarea>
+                <small>Separate numbers with commas or new lines. Up to 10 recipients.</small>
               </label>
             </div>
             <p id="message-recipient-summary" class="message-recipient-summary status-text" aria-live="polite">This sends to one house.</p>
@@ -2441,6 +2442,6 @@
       <section id="landlord-error" class="error-box hidden"></section>
     </main>
 
-    <script type="module" src="/landlord.js?v=52ec2e695e"></script>
+    <script type="module" src="/landlord.js?v=2026120901"></script>
   </body>
 </html>

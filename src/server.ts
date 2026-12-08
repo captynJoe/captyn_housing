@@ -11746,12 +11746,14 @@ async function bootstrap() {
 
       let recipients: MessageCenterRecipient[] = [];
       if (parsed.recipientScope === "phone") {
-        recipients = [
-          {
-            recipientKind: "phone",
-            recipientPhone: normalizeKenyaPhone(parsed.phoneNumber ?? "")
-          }
-        ];
+        const submittedPhones = parsed.phoneNumbers?.length
+          ? parsed.phoneNumbers
+          : parsed.phoneNumber ? [parsed.phoneNumber] : [];
+        const uniquePhones = [...new Set(submittedPhones.map(normalizeKenyaPhone).filter(Boolean))];
+        recipients = uniquePhones.map((recipientPhone) => ({
+          recipientKind: "phone" as const,
+          recipientPhone
+        }));
       } else if (parsed.recipientScope === "room") {
         recipients = await listRoomMessageRecipients(
           buildingId,

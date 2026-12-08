@@ -1,18 +1,17 @@
-const DEFAULT_RESIDENT_BRAND = "Resident Portal";
+const DEFAULT_RESIDENT_BRAND = "CAPTYN";
 const DEFAULT_RESIDENT_PROFILE = "Captyn Profile";
 const DEFAULT_LANDLORD_BRAND = "Captyn Housing";
-const DEFAULT_PUBLIC_HOME = "Resident Portal";
+const DEFAULT_PUBLIC_HOME = "CAPTYN";
 const DEFAULT_PORTFOLIO_BRAND = "Captyn Housing";
 export function normalizeBuildingBrand(value) {
     const normalized = String(value ?? "").trim();
     return normalized || "";
 }
 export function getResidentShellBrand(buildingName) {
-    return normalizeBuildingBrand(buildingName) || DEFAULT_RESIDENT_BRAND;
+    return "CAPTYN";
 }
-export function getResidentPortalTitle(buildingName) {
-    const brand = normalizeBuildingBrand(buildingName);
-    return brand ? `${brand} Resident Portal` : DEFAULT_RESIDENT_BRAND;
+export function getResidentPortalTitle(_buildingName) {
+    return "CAPTYN";
 }
 export function getResidentProfileTitle(buildingName) {
     const brand = normalizeBuildingBrand(buildingName);

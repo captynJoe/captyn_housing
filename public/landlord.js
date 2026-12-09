@@ -23,6 +23,8 @@ const messageCenterSummaryEl = document.getElementById("message-center-summary")
 const messageRulesFormEl = document.getElementById("message-rules-form");
 const messageRulesStatusEl = document.getElementById("message-rules-status");
 const messageRulesUpdatedEl = document.getElementById("message-rules-updated");
+const messageAutomationGuideEl = document.getElementById("message-automation-guide");
+const messageRulesEnabledEl = document.getElementById("message-rules-enabled");
 const messageRulePaymentReceiptsEl = document.getElementById("message-rule-payment-receipts");
 const messageRuleRentRemindersEl = document.getElementById("message-rule-rent-reminders");
 const messageRuleUtilityRemindersEl = document.getElementById("message-rule-utility-reminders");
@@ -91,6 +93,7 @@ const buildingDefaultsMonthlyRentEl = document.getElementById("building-defaults
 const buildingDefaultsRentDueDayEl = document.getElementById("building-defaults-rent-due-day");
 const buildingDefaultsMeterReadingDayEl = document.getElementById("building-defaults-meter-reading-day");
 const buildingDefaultsRentGraceDaysEl = document.getElementById("building-defaults-rent-grace-days");
+const buildingDefaultsRentPaymentWindowDaysEl = document.getElementById("building-defaults-rent-payment-window-days");
 const buildingDefaultsLatePenaltyEnabledEl = document.getElementById("building-defaults-late-penalty-enabled");
 const buildingDefaultsLatePenaltyAmountEl = document.getElementById("building-defaults-late-penalty-amount");
 const buildingDefaultsRentEnabledEl = document.getElementById("building-defaults-rent-enabled");
@@ -601,12 +604,17 @@ const state = {
     automaticMessageRules: {
         buildingId: "",
         buildingName: "",
-        paymentReceiptsEnabled: true,
-        rentRemindersEnabled: true,
-        utilityRemindersEnabled: true,
-        overdueNoticesEnabled: true,
-        lateFeeNoticesEnabled: true,
-        meterReadingReceiptsEnabled: true,
+        automaticSmsEnabled: false,
+        paymentReceiptsEnabled: false,
+        rentRemindersEnabled: false,
+        utilityRemindersEnabled: false,
+        overdueNoticesEnabled: false,
+        lateFeeNoticesEnabled: false,
+        meterReadingReceiptsEnabled: false,
+        rentPaymentWindowDays: 5,
+        rentGraceDays: 5,
+        lateRentPenaltyEnabled: false,
+        lateRentPenaltyAmountKsh: 0,
         updatedAt: ""
     },
     selectedMessageBuildingId: "",
@@ -1051,24 +1059,29 @@ function setAutomaticMessageRules(rules = {}) {
     state.automaticMessageRules = {
         buildingId: String(rules.buildingId ?? state.selectedMessageBuildingId ?? ""),
         buildingName: String(rules.buildingName ?? ""),
+        automaticSmsEnabled: rules.automaticSmsEnabled === true,
         paymentReceiptsEnabled: typeof rules.paymentReceiptsEnabled === "boolean"
             ? rules.paymentReceiptsEnabled
-            : true,
+            : false,
         rentRemindersEnabled: typeof rules.rentRemindersEnabled === "boolean"
             ? rules.rentRemindersEnabled
-            : true,
+            : false,
         utilityRemindersEnabled: typeof rules.utilityRemindersEnabled === "boolean"
             ? rules.utilityRemindersEnabled
-            : true,
+            : false,
         overdueNoticesEnabled: typeof rules.overdueNoticesEnabled === "boolean"
             ? rules.overdueNoticesEnabled
-            : true,
+            : false,
         lateFeeNoticesEnabled: typeof rules.lateFeeNoticesEnabled === "boolean"
             ? rules.lateFeeNoticesEnabled
-            : true,
+            : false,
         meterReadingReceiptsEnabled: typeof rules.meterReadingReceiptsEnabled === "boolean"
             ? rules.meterReadingReceiptsEnabled
-            : true,
+            : false,
+        rentPaymentWindowDays: Math.max(1, Number(rules.rentPaymentWindowDays ?? 5)),
+        rentGraceDays: Math.max(0, Number(rules.rentGraceDays ?? 5)),
+        lateRentPenaltyEnabled: rules.lateRentPenaltyEnabled === true,
+        lateRentPenaltyAmountKsh: Math.max(0, Number(rules.lateRentPenaltyAmountKsh ?? 0)),
         updatedAt: String(rules.updatedAt ?? "")
     };
 }
@@ -1116,6 +1129,10 @@ function renderAutomaticMessageRules() {
             : "";
     }
     const disabled = !selectedBuildingId;
+    if (messageRulesEnabledEl instanceof HTMLInputElement) {
+        messageRulesEnabledEl.checked = rules.automaticSmsEnabled === true;
+        messageRulesEnabledEl.disabled = disabled;
+    }
     const pairs = [
         [messageRulePaymentReceiptsEl, rules.paymentReceiptsEnabled],
         [messageRuleRentRemindersEl, rules.rentRemindersEnabled],
@@ -1126,18 +1143,120 @@ function renderAutomaticMessageRules() {
     ];
     pairs.forEach(([element, checked]) => {
         if (element instanceof HTMLInputElement) {
-            element.checked = checked !== false;
+            element.checked = checked === true;
             element.disabled = disabled;
         }
     });
     if (messageRulesSaveBtnEl instanceof HTMLButtonElement) {
         messageRulesSaveBtnEl.disabled = disabled;
     }
+    renderMessageAutomationGuide(rules, disabled);
+}
+function renderMessageAutomationGuide(rules, disabled = false) {
+    if (!(messageAutomationGuideEl instanceof HTMLElement))
+        return;
+    const paymentDays = Math.max(1, Math.round(Number(rules.rentPaymentWindowDays ?? 5)));
+    const graceDays = Math.max(0, Math.round(Number(rules.rentGraceDays ?? 5)));
+    const penaltyAmount = Math.max(0, Math.round(Number(rules.lateRentPenaltyAmountKsh ?? 0)));
+    const automaticSmsEnabled = rules.automaticSmsEnabled === true;
+    const feeConfigured = rules.lateRentPenaltyEnabled === true && penaltyAmount > 0;
+    const feeSmsEnabled = automaticSmsEnabled && rules.lateFeeNoticesEnabled === true;
+    const overdueStartsOn = paymentDays === 1 ? "after the due day" : `after ${paymentDays} payment-window days`;
+    const feeStartsOn = `the end of each house's ${paymentDays}-day payment window plus its configured grace period`;
+    const items = [
+        {
+            name: "Rent reminders",
+            active: automaticSmsEnabled && rules.rentRemindersEnabled === true,
+            trigger: "3 days before, 1 day before, and on the configured due date when rent remains unpaid. A house billing hold suppresses a reminder for that cycle.",
+            example: "Rent balance KSh [balance] is due [in 3 days / tomorrow / today]."
+        },
+        {
+            name: "Rent overdue notice",
+            active: automaticSmsEnabled && rules.overdueNoticesEnabled === true,
+            trigger: `Starts ${overdueStartsOn}; repeats at most once per calendar week while a balance remains. An active payment promise suppresses it until its promised date.`,
+            example: "Rent is overdue by [days]. Outstanding balance is KSh [balance]."
+        },
+        {
+            name: "Late-fee warning",
+            active: feeSmsEnabled && feeConfigured,
+            trigger: feeConfigured
+                ? `One day before the fee can apply (${feeStartsOn}), only if rent is still unpaid and that billing cycle is not on hold.`
+                : "Unavailable until a positive late-fee amount is configured and late fees are enabled for this building.",
+            example: feeConfigured
+                ? `If rent remains unpaid, a late fee of ${formatCurrency(penaltyAmount)} may be added from [date].`
+                : "No late-fee warning is sent while fees are disabled."
+        },
+        {
+            name: "Late fee applied",
+            active: feeSmsEnabled && feeConfigured,
+            trigger: feeConfigured
+                ? `At the first billing refresh after ${feeStartsOn}, if a balance remains and the cycle is not on hold. The fee is applied once per billing month.`
+                : "No fee is applied or announced while fees are disabled.",
+            example: feeConfigured
+                ? `A late fee of ${formatCurrency(penaltyAmount)} has been added to your rent balance.`
+                : "No late-fee message is sent."
+        },
+        {
+            name: "Payment arrangement",
+            active: automaticSmsEnabled && rules.rentRemindersEnabled === true,
+            trigger: "When management records a payment promise, the tenant is notified immediately; the sweep reminds them the day before and notifies management of a missed promise. A current promise suppresses ordinary rent reminders until its date.",
+            example: "Management recorded your agreement to pay KSh [balance] by [promised date]."
+        },
+        {
+            name: "Utility reminders",
+            active: automaticSmsEnabled && rules.utilityRemindersEnabled === true,
+            trigger: "3 days before and 1 day before a utility bill is due, then at most once per calendar week while it remains unpaid.",
+            example: "[Water / Electricity] balance KSh [balance] is due [date] / overdue."
+        },
+        {
+            name: "Payment receipts",
+            active: automaticSmsEnabled && rules.paymentReceiptsEnabled === true,
+            trigger: "When a rent or utility payment has been recorded and applied to the tenant's account.",
+            example: "Payment of KSh [amount] received. Updated balance: KSh [balance]."
+        },
+        {
+            name: "Meter reading confirmation",
+            active: automaticSmsEnabled && rules.meterReadingReceiptsEnabled === true,
+            trigger: "After a meter reading is accepted and saved for the house.",
+            example: "Your [water / electricity] reading is recorded. View the updated bill in your resident account."
+        }
+    ];
+    messageAutomationGuideEl.replaceChildren();
+    const heading = document.createElement("h4");
+    heading.textContent = "Automated message conditions";
+    const intro = document.createElement("p");
+    intro.className = "status-text";
+    intro.textContent = `${automaticSmsEnabled ? "Automatic SMS is enabled for this building." : "Automatic SMS is paused for this building; no automated messages will be sent."} Rent timing uses each house's due date, the ${paymentDays}-day payment window, and ${graceDays} additional grace day${graceDays === 1 ? "" : "s"}. A house-level grace setting overrides the building setting. Fee settings are building-wide.`;
+    const table = document.createElement("div");
+    table.className = "message-automation-list";
+    for (const item of items) {
+        const row = document.createElement("article");
+        row.className = "message-automation-item";
+        const title = document.createElement("div");
+        title.className = "message-automation-title";
+        const name = document.createElement("strong");
+        name.textContent = item.name;
+        const badge = document.createElement("span");
+        const enabled = !disabled && item.active;
+        badge.className = `message-automation-state${enabled ? " is-active" : ""}`;
+        badge.textContent = disabled ? "Select a building" : enabled ? "Active" : "Off";
+        title.append(name, badge);
+        const condition = document.createElement("p");
+        condition.textContent = item.trigger;
+        const example = document.createElement("small");
+        example.textContent = `Message: ${item.example}`;
+        row.append(title, condition, example);
+        table.append(row);
+    }
+    const deliveryNote = document.createElement("p");
+    deliveryNote.className = "message-automation-note";
+    deliveryNote.textContent = "SMS delivery also requires an active provider, a verified resident account, and the resident's SMS and relevant billing notification preferences. An on-time payment promise suppresses ordinary rent reminders and overdue notices. Fee timing continues to follow the building's configured fee policy. Other event-driven messages include account verification or password reset on request, and move-out acknowledgement after management confirms the notice.";
+    messageAutomationGuideEl.append(heading, intro, table, deliveryNote);
 }
 const MESSAGE_TEMPLATES = {
     rent_reminder: {
         title: "Rent reminder",
-        body: "Rent can be paid by day 5; the 5-day grace period ends on day 10. Check your exact balance and dates: https://housing.captyn.shop"
+        body: "Your rent payment is due. Please check your resident account for the exact balance and payment date: https://housing.captyn.shop"
     },
     payment_received: {
         title: "Payment received",
@@ -4244,6 +4363,7 @@ async function saveAutomaticMessageRules(event) {
             },
             body: JSON.stringify({
                 buildingId,
+                automaticSmsEnabled: Boolean(messageRulesEnabledEl?.checked),
                 paymentReceiptsEnabled: Boolean(messageRulePaymentReceiptsEl?.checked),
                 rentRemindersEnabled: Boolean(messageRuleRentRemindersEl?.checked),
                 utilityRemindersEnabled: Boolean(messageRuleUtilityRemindersEl?.checked),
@@ -5272,8 +5392,10 @@ async function loadBuildingDefaults(buildingId) {
         }
         if (buildingDefaultsMeterReadingDayEl instanceof HTMLInputElement)
             buildingDefaultsMeterReadingDayEl.value = data.meterReadingDay ?? "";
+        if (buildingDefaultsRentPaymentWindowDaysEl instanceof HTMLInputElement)
+            buildingDefaultsRentPaymentWindowDaysEl.value = data.rentPaymentWindowDays ?? 5;
         if (buildingDefaultsRentGraceDaysEl instanceof HTMLInputElement)
-            buildingDefaultsRentGraceDaysEl.value = data.rentGraceDays ?? 0;
+            buildingDefaultsRentGraceDaysEl.value = data.rentGraceDays ?? 5;
         if (buildingDefaultsLatePenaltyEnabledEl instanceof HTMLInputElement)
             buildingDefaultsLatePenaltyEnabledEl.checked = data.lateRentPenaltyEnabled === true;
         if (buildingDefaultsLatePenaltyAmountEl instanceof HTMLInputElement)
@@ -5344,6 +5466,7 @@ buildingDefaultsCopyBtnEl?.addEventListener("click", () => {
             setNumber(buildingDefaultsRentDueDayEl, data.defaultRentDueDay);
             setNumber(buildingDefaultsMeterReadingDayEl, data.meterReadingDay);
             setNumber(buildingDefaultsRentGraceDaysEl, data.rentGraceDays);
+            setNumber(buildingDefaultsRentPaymentWindowDaysEl, data.rentPaymentWindowDays);
             setNumber(buildingDefaultsLatePenaltyAmountEl, data.lateRentPenaltyAmountKsh);
             if (buildingDefaultsLatePenaltyEnabledEl instanceof HTMLInputElement)
                 buildingDefaultsLatePenaltyEnabledEl.checked = data.lateRentPenaltyEnabled === true;
@@ -5416,6 +5539,7 @@ buildingDefaultsFormEl?.addEventListener("submit", (event) => {
         defaultRentDueDay: toOptionalNumber(buildingDefaultsRentDueDayEl?.value),
         meterReadingDay: toOptionalNumber(buildingDefaultsMeterReadingDayEl?.value),
         rentGraceDays: toOptionalNumber(buildingDefaultsRentGraceDaysEl?.value),
+        rentPaymentWindowDays: toOptionalNumber(buildingDefaultsRentPaymentWindowDaysEl?.value),
         lateRentPenaltyEnabled: Boolean(buildingDefaultsLatePenaltyEnabledEl?.checked),
         lateRentPenaltyAmountKsh: toOptionalNumber(buildingDefaultsLatePenaltyAmountEl?.value),
         rentEnabled: Boolean(buildingDefaultsRentEnabledEl?.checked),

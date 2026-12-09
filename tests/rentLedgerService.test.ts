@@ -709,6 +709,55 @@ test("generates D-3 reminder once per due cycle per building and house", () => {
   assert.equal(second.length, 0);
 });
 
+test("overdue reminder after early cycle rollover shows only rent due now and its posted fee", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-27T10:00:00.000Z") });
+  const service = new RentLedgerService();
+  service.setLatePenaltyPolicyResolver(() => ({
+    enabled: true,
+    amountKsh: 350,
+    paymentWindowDays: 5,
+    graceDays: 5
+  }));
+  service.importState({
+    records: [
+      {
+        buildingId: BUILDING_A,
+        houseNumber: "ROLLOVER-1",
+        monthlyRentKsh: 5000,
+        balanceKsh: 10350,
+        dueDate: "2027-01-01T09:00:00.000Z",
+        updatedAt: "2026-12-27T10:00:00.000Z",
+        payments: [],
+        latePenaltyCharges: [
+          {
+            id: "dec-fee-1",
+            billingMonth: "2026-12",
+            amountKsh: 350,
+            dueDate: "2026-12-01T09:00:00.000Z",
+            appliedAt: "2026-12-11T00:00:00.000Z"
+          }
+        ],
+        reminderState: {}
+      }
+    ],
+    pendingPayments: []
+  });
+
+  const breakdown = service.getDueNowBreakdown(BUILDING_A, "ROLLOVER-1");
+  assert.equal(breakdown.currentMonthRentDueKsh, 5000);
+  assert.equal(breakdown.lateFeeDueKsh, 350);
+  assert.equal(breakdown.amountDueNowKsh, 5350);
+  assert.equal(breakdown.notYetDueKsh, 5000);
+  assert.equal(breakdown.isOverdue, true);
+
+  const reminders = service.collectAutoReminders(BUILDING_A, "ROLLOVER-1");
+  assert.equal(reminders.length, 1);
+  assert.equal(reminders[0].title, "Rent Overdue");
+  assert.match(reminders[0].message, /Current-month rent: KSh 5,000/);
+  assert.match(reminders[0].message, /Posted late fee: KSh 350/);
+  assert.doesNotMatch(reminders[0].message, /KSh 10,350|may apply/);
+});
+
 test("keeps legacy house-only rent records visible after building scoping", () => {
   const service = new RentLedgerService();
   const dueDate = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();

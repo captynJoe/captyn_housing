@@ -3259,6 +3259,12 @@ async function bootstrap() {
   const outboundMessageService = new OutboundMessageService();
   const messageDraftService = new MessageDraftService();
   const automaticMessageRuleService = new AutomaticMessageRuleService();
+  const rentPaymentBalanceMessage = (
+    provider: string,
+    amountKsh: number,
+    breakdown: ReturnType<RentLedgerService["getDueNowBreakdown"]>
+  ) =>
+    `${provider} payment KSh ${amountKsh.toLocaleString("en-US")} received. Current-month rent: KSh ${breakdown.currentMonthRentDueKsh.toLocaleString("en-US")}; posted late fee: KSh ${breakdown.lateFeeDueKsh.toLocaleString("en-US")}; earlier arrears: KSh ${breakdown.earlierArrearsKsh.toLocaleString("en-US")}; total due now: KSh ${breakdown.amountDueNowKsh.toLocaleString("en-US")}.`;
   const rentLedgerService = new RentLedgerService();
   rentLedgerService.setLatePenaltyPolicyResolver(
     (buildingId, houseNumber) => {
@@ -16266,7 +16272,11 @@ async function bootstrap() {
         userSupportService.enqueueSystemNotifications(session.buildingId, session.houseNumber, [
           {
             title: "Rent Payment Received",
-            message: `M-PESA payment KSh ${outcome.event.amountKsh.toLocaleString("en-US")} received. Remaining rent balance: KSh ${outcome.snapshot.balanceKsh.toLocaleString("en-US")}.`,
+            message: rentPaymentBalanceMessage(
+              "M-PESA",
+              outcome.event.amountKsh,
+              rentLedgerService.getDueNowBreakdown(session.buildingId, session.houseNumber)
+            ),
             level: "success",
             source: "rent",
             dedupeKey: `rent-payment-${outcome.event.providerReference}`
@@ -17002,7 +17012,11 @@ async function bootstrap() {
           [
             {
               title: "Rent Payment Received",
-              message: `M-PESA payment KSh ${normalized.amountKsh.toLocaleString("en-US")} received. Remaining rent balance: KSh ${(outcome.snapshot?.balanceKsh ?? 0).toLocaleString("en-US")}.`,
+              message: rentPaymentBalanceMessage(
+                "M-PESA",
+                normalized.amountKsh,
+                rentLedgerService.getDueNowBreakdown(notificationBuildingId, normalized.houseNumber)
+              ),
               level: "success",
               source: "rent",
               dedupeKey: `rent-payment-${normalized.providerReference}`
@@ -19491,7 +19505,11 @@ async function bootstrap() {
         userSupportService.enqueueSystemNotifications(buildingId, houseNumber, [
           {
             title: "Rent Payment Received",
-            message: `${providerLabel} payment KSh ${outcome.event.amountKsh.toLocaleString("en-US")} received. Rent: KSh ${(outcome.event.rentAmountKsh ?? outcome.event.amountKsh).toLocaleString("en-US")}; deposit: KSh ${(outcome.event.depositAmountKsh ?? 0).toLocaleString("en-US")}. Rent balance: KSh ${outcome.snapshot.balanceKsh.toLocaleString("en-US")}.`,
+            message: `${rentPaymentBalanceMessage(
+              providerLabel,
+              outcome.event.rentAmountKsh ?? outcome.event.amountKsh,
+              rentLedgerService.getDueNowBreakdown(buildingId, houseNumber)
+            )} Deposit received: KSh ${(outcome.event.depositAmountKsh ?? 0).toLocaleString("en-US")}.`,
             level: "success",
             source: "rent",
             dedupeKey: `rent-payment-${outcome.event.providerReference}`

@@ -146,6 +146,15 @@ export interface RentReminderNotification {
   dedupeKey: string;
 }
 
+export interface RentDueNowBreakdown {
+  currentMonthRentDueKsh: number;
+  lateFeeDueKsh: number;
+  earlierArrearsKsh: number;
+  amountDueNowKsh: number;
+  notYetDueKsh: number;
+  isOverdue: boolean;
+}
+
 export interface RecordMpesaPaymentResult {
   event: RentPaymentEvent;
   applied: boolean;
@@ -1274,6 +1283,38 @@ export class RentLedgerService {
     };
   }
 
+  getDueNowBreakdown(
+    buildingId: string,
+    houseNumber: string,
+    now = new Date()
+  ): RentDueNowBreakdown {
+    const record = this.resolveRecord(buildingId, houseNumber);
+    if (!record) {
+      return {
+        currentMonthRentDueKsh: 0,
+        lateFeeDueKsh: 0,
+        earlierArrearsKsh: 0,
+        amountDueNowKsh: 0,
+        notYetDueKsh: 0,
+        isOverdue: false
+      };
+    }
+
+    const figures = this.currentMonthFigures(record, now);
+    const currentMonthRentDueKsh = figures.dueKsh;
+    const lateFeeDueKsh = figures.penaltyDueKsh;
+    const earlierArrearsKsh = figures.earlierDueKsh;
+    const amountDueNowKsh = currentMonthRentDueKsh + lateFeeDueKsh + earlierArrearsKsh;
+    return {
+      currentMonthRentDueKsh,
+      lateFeeDueKsh,
+      earlierArrearsKsh,
+      amountDueNowKsh,
+      notYetDueKsh: Math.max(0, Math.round(Number(record.balanceKsh ?? 0)) - amountDueNowKsh),
+      isOverdue: figures.stage === "overdue" || figures.stage === "late"
+    };
+  }
+
   collectAutoReminders(buildingId: string, houseNumber: string): RentReminderNotification[] {
     const record = this.resolveRecord(buildingId, houseNumber);
     if (!record) {
@@ -1281,14 +1322,18 @@ export class RentLedgerService {
     }
 
     const advanced = this.refreshRecordForBilling(record);
-    if (record.balanceKsh <= 0) {
+    const now = new Date();
+    const dueNow = this.getDueNowBreakdown(buildingId, houseNumber, now);
+    const currentBillingMonth = billingMonthFromDateTime(record.dueDate);
+    const cycleFigures = this.figuresForMonth(record, currentBillingMonth, now);
+    const cycleDueKsh = cycleFigures.dueKsh + cycleFigures.penaltyDueKsh;
+    if (dueNow.amountDueNowKsh <= 0 && cycleDueKsh <= 0) {
       if (advanced) {
         this.emitStateChange();
       }
       return [];
     }
 
-    const now = new Date();
     const daysToDue = dayDiff(now, toUtcDate(record.dueDate));
     const dueCycleKey = isoDateKey(record.dueDate);
     const penaltyPolicy = normalizeLatePenaltyPolicy(
@@ -1302,7 +1347,6 @@ export class RentLedgerService {
     const overdueWeekKey = isoDateKey(weekStart.toISOString());
     const reminders: RentReminderNotification[] = [];
     const dedupeBase = `${record.buildingId}-${record.houseNumber}`;
-    const currentBillingMonth = billingMonthFromDateTime(record.dueDate);
     const isHeld = this.billingHoldPredicate?.({
       buildingId: record.buildingId,
       houseNumber: record.houseNumber,
@@ -1310,39 +1354,39 @@ export class RentLedgerService {
       dueDate: record.dueDate
     }) ?? false;
 
-    if (!isHeld && daysToDue === 3 && record.reminderState.d3CycleKey !== dueCycleKey) {
+    if (!isHeld && cycleDueKsh > 0 && daysToDue === 3 && record.reminderState.d3CycleKey !== dueCycleKey) {
       record.reminderState.d3CycleKey = dueCycleKey;
       reminders.push({
         buildingId: record.buildingId,
         houseNumber: record.houseNumber,
         title: "Rent Reminder (D-3)",
-        message: `Rent balance KSh ${record.balanceKsh.toLocaleString("en-US")} is due in 3 days.`,
+        message: `Rent due in 3 days: KSh ${cycleDueKsh.toLocaleString("en-US")}.${cycleFigures.penaltyDueKsh > 0 ? ` This includes a posted late fee of KSh ${cycleFigures.penaltyDueKsh.toLocaleString("en-US")}.` : ""}${cycleFigures.earlierDueKsh > 0 ? ` Earlier arrears: KSh ${cycleFigures.earlierDueKsh.toLocaleString("en-US")}.` : ""}`,
         level: "info",
         createdAt,
         dedupeKey: `rent-reminder-d3-${dedupeBase}-${dueCycleKey}`
       });
     }
 
-    if (!isHeld && daysToDue === 1 && record.reminderState.d1CycleKey !== dueCycleKey) {
+    if (!isHeld && cycleDueKsh > 0 && daysToDue === 1 && record.reminderState.d1CycleKey !== dueCycleKey) {
       record.reminderState.d1CycleKey = dueCycleKey;
       reminders.push({
         buildingId: record.buildingId,
         houseNumber: record.houseNumber,
         title: "Rent Reminder (D-1)",
-        message: `Rent balance KSh ${record.balanceKsh.toLocaleString("en-US")} is due tomorrow.`,
+        message: `Rent due tomorrow: KSh ${cycleDueKsh.toLocaleString("en-US")}.${cycleFigures.penaltyDueKsh > 0 ? ` This includes a posted late fee of KSh ${cycleFigures.penaltyDueKsh.toLocaleString("en-US")}.` : ""}${cycleFigures.earlierDueKsh > 0 ? ` Earlier arrears: KSh ${cycleFigures.earlierDueKsh.toLocaleString("en-US")}.` : ""}`,
         level: "warning",
         createdAt,
         dedupeKey: `rent-reminder-d1-${dedupeBase}-${dueCycleKey}`
       });
     }
 
-    if (!isHeld && daysToDue === 0 && record.reminderState.dueCycleKey !== dueCycleKey) {
+    if (!isHeld && cycleDueKsh > 0 && daysToDue === 0 && record.reminderState.dueCycleKey !== dueCycleKey) {
       record.reminderState.dueCycleKey = dueCycleKey;
       reminders.push({
         buildingId: record.buildingId,
         houseNumber: record.houseNumber,
         title: "Rent Due Today",
-        message: `Rent balance KSh ${record.balanceKsh.toLocaleString("en-US")} is due today. Please pay today. If already paid, please disregard.`,
+        message: `Rent due today: KSh ${cycleDueKsh.toLocaleString("en-US")}.${cycleFigures.penaltyDueKsh > 0 ? ` This includes a posted late fee of KSh ${cycleFigures.penaltyDueKsh.toLocaleString("en-US")}.` : ""}${cycleFigures.earlierDueKsh > 0 ? ` Earlier arrears: KSh ${cycleFigures.earlierDueKsh.toLocaleString("en-US")}.` : ""} If already paid, please disregard.`,
         level: "warning",
         createdAt,
         dedupeKey: `rent-reminder-due-${dedupeBase}-${dueCycleKey}`
@@ -1354,12 +1398,16 @@ export class RentLedgerService {
     );
     const penaltyStartsAt = schedule.graceEnds ?? new Date(record.dueDate);
     const daysToPenalty = dayDiff(now, penaltyStartsAt);
+    const stage = rentStage(record.dueDate, now, schedulePolicy(penaltyPolicy));
+    const cycleIsOverdue = stage === "overdue" || stage === "late";
+    const isOverdue = cycleIsOverdue || dueNow.isOverdue || dueNow.earlierArrearsKsh > 0;
     if (
       penaltyPolicy.enabled &&
       penaltyPolicy.amountKsh > 0 &&
       record.balanceKsh > 0 &&
       !penaltyAlreadyApplied &&
       !isHeld &&
+      !isOverdue &&
       daysToPenalty === 1 &&
       record.reminderState.lateFeeWarningCycleKey !== currentBillingMonth
     ) {
@@ -1382,17 +1430,33 @@ export class RentLedgerService {
     }
 
     // The building policy decides when unpaid rent becomes overdue.
-    const stage = rentStage(record.dueDate, now, schedulePolicy(penaltyPolicy));
-    if (stage === "overdue" || stage === "late") {
+    if (isOverdue) {
       const payBy = schedule.payBy;
       const daysOverdue = payBy ? Math.max(1, Math.ceil((now.getTime() - payBy.getTime()) / (24 * 60 * 60 * 1000))) : 1;
       if (record.reminderState.overdueWeekKey !== overdueWeekKey) {
         record.reminderState.overdueWeekKey = overdueWeekKey;
+        const overdueMessage = !cycleIsOverdue
+          ? `Rent remains overdue. Current-month rent: KSh ${dueNow.currentMonthRentDueKsh.toLocaleString("en-US")}; earlier arrears: KSh ${dueNow.earlierArrearsKsh.toLocaleString("en-US")}.${dueNow.lateFeeDueKsh > 0 ? ` Posted late fee: KSh ${dueNow.lateFeeDueKsh.toLocaleString("en-US")}.` : ""}`
+          : `Rent is overdue by ${daysOverdue} day${daysOverdue === 1 ? "" : "s"}. Current-month rent: KSh ${dueNow.currentMonthRentDueKsh.toLocaleString("en-US")}; earlier arrears: KSh ${dueNow.earlierArrearsKsh.toLocaleString("en-US")}.${dueNow.lateFeeDueKsh > 0 ? ` Posted late fee: KSh ${dueNow.lateFeeDueKsh.toLocaleString("en-US")}.` : ""}`;
+        const penaltyAlreadyApplied = (record.latePenaltyCharges ?? []).some(
+          (charge) => charge.billingMonth === currentBillingMonth
+        );
+        let feeWarning = "";
+        if (
+          cycleIsOverdue && penaltyPolicy.enabled && penaltyPolicy.amountKsh > 0 && !penaltyAlreadyApplied &&
+          !isHeld && record.reminderState.lateFeeWarningCycleKey !== currentBillingMonth
+        ) {
+          const penaltyDateLabel = penaltyStartsAt.toLocaleDateString("en-GB", {
+            day: "numeric", month: "short", year: "numeric", timeZone: "Africa/Nairobi"
+          });
+          feeWarning = ` If unpaid by ${penaltyDateLabel}, a late fee of KSh ${penaltyPolicy.amountKsh.toLocaleString("en-US")} may apply.`;
+          record.reminderState.lateFeeWarningCycleKey = currentBillingMonth;
+        }
         reminders.push({
           buildingId: record.buildingId,
           houseNumber: record.houseNumber,
           title: "Rent Overdue",
-          message: `Rent is overdue by ${daysOverdue} day${daysOverdue === 1 ? "" : "s"}. Outstanding balance is KSh ${record.balanceKsh.toLocaleString("en-US")}.`,
+          message: `${overdueMessage}${feeWarning}`,
           level: "warning",
           createdAt,
           dedupeKey: `rent-reminder-overdue-${dedupeBase}-${overdueWeekKey}`
@@ -1409,7 +1473,6 @@ export class RentLedgerService {
 
   listCollectionStatus(limit = 500, buildingId?: string, now = new Date()) {
     this.advanceVisibleRecordCycles(buildingId);
-    const month = billingMonthFromDateTime(now.toISOString());
     return [...this.records.values()]
       .filter((record) => buildingMatchesScope(record.buildingId, buildingId))
       .map((record) => {
@@ -1418,24 +1481,7 @@ export class RentLedgerService {
           this.latePenaltyPolicyResolver?.(record.buildingId, record.houseNumber)
         );
         const latestPayment = record.payments[0];
-        const rentMonth = rentMonthFigures({
-          month,
-          monthlyRentKsh: snapshot.monthlyRentKsh,
-          balanceKsh: snapshot.balanceKsh,
-          cycleMonth: snapshot.currentBillingMonth,
-          cycleDueDate: snapshot.dueDate,
-          now,
-          schedulePolicy: schedulePolicy(rentPolicy),
-          isBilled: (billingMonth) =>
-            !this.billingHoldPredicate?.({
-              buildingId: record.buildingId,
-              houseNumber: record.houseNumber,
-              billingMonth,
-              dueDate: record.dueDate
-            }),
-          latePenaltyCharges: snapshot.latePenaltyCharges,
-          payments: record.payments
-        });
+        const rentMonth = this.currentMonthFigures(record, now, rentPolicy);
         return {
           rentMonth,
           buildingId: snapshot.buildingId,
@@ -1738,6 +1784,49 @@ export class RentLedgerService {
     const snapshot = this.exportState();
     void Promise.resolve(this.stateChangeHandler(snapshot)).catch((error) => {
       console.error("Failed to persist rent ledger state", error);
+    });
+  }
+
+  private currentMonthFigures(
+    record: RentDueRecord,
+    now: Date,
+    suppliedPolicy?: RentLatePenaltyPolicy
+  ) {
+    return this.figuresForMonth(
+      record,
+      billingMonthFromDateTime(now.toISOString()),
+      now,
+      suppliedPolicy
+    );
+  }
+
+  private figuresForMonth(
+    record: RentDueRecord,
+    month: string,
+    now: Date,
+    suppliedPolicy?: RentLatePenaltyPolicy
+  ) {
+    const policy = suppliedPolicy ?? normalizeLatePenaltyPolicy(
+      this.latePenaltyPolicyResolver?.(record.buildingId, record.houseNumber)
+    );
+    const snapshot = this.toSnapshot(record);
+    return rentMonthFigures({
+      month,
+      monthlyRentKsh: snapshot.monthlyRentKsh,
+      balanceKsh: snapshot.balanceKsh,
+      cycleMonth: snapshot.currentBillingMonth,
+      cycleDueDate: snapshot.dueDate,
+      now,
+      schedulePolicy: schedulePolicy(policy),
+      isBilled: (billingMonth) =>
+        !this.billingHoldPredicate?.({
+          buildingId: record.buildingId,
+          houseNumber: record.houseNumber,
+          billingMonth,
+          dueDate: record.dueDate
+        }),
+      latePenaltyCharges: snapshot.latePenaltyCharges,
+      payments: record.payments
     });
   }
 

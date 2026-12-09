@@ -572,13 +572,14 @@ test("unrecording a payment gives back only what it really paid", () => {
 
 test("applies fixed late rent penalty once after the grace period", () => {
   const service = new RentLedgerService();
-  const dueDate = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString();
+  const dueDate = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString();
 
   service.setLatePenaltyPolicyResolver((buildingId) =>
     buildingId === BUILDING_A
       ? {
           enabled: true,
           amountKsh: 250,
+          paymentWindowDays: 1,
           graceDays: 1
         }
       : null

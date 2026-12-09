@@ -54,6 +54,7 @@ const residentHomeBalanceEl = document.getElementById("resident-home-balance");
 const residentBalanceAdjustedEl = document.getElementById("resident-balance-adjusted");
 const residentHomeSummaryEl = document.getElementById("resident-home-summary");
 const residentHomeNextDueEl = document.getElementById("resident-home-next-due");
+const residentHomeBreakdownEl = document.querySelector(".rv-overview .rv-balance-breakdown");
 const residentHomeMaintenanceEl = document.getElementById("resident-home-maintenance");
 const residentHomeMaintenanceTitleEl = document.getElementById("resident-home-maintenance-title");
 const residentHomeMaintenanceUpdateEl = document.getElementById("resident-home-maintenance-update");
@@ -1525,7 +1526,7 @@ function formatHomeDueDate(value) {
 
 function getHomeNextDueMessage(pendingReview, totalOutstanding, rentOutstanding) {
   if (pendingReview) return "Billing details unlock after management approves your access.";
-  if (totalOutstanding <= 0) return "You're all caught up. No payments are due right now.";
+  if (totalOutstanding <= 0) return "";
 
   const dueItems = [];
   if (rentOutstanding > 0 && state.rentDue?.dueDate) {
@@ -1604,9 +1605,13 @@ function syncResidentPaySummary() {
     paymentsSummaryActionEl.textContent = pendingReview
       ? getPendingReviewBillingMessage()
       : isClear
-        ? "You’re all caught up. No payment is due right now."
-        : "Choose what to pay, then continue securely.";
+        ? ""
+        : "Choose a bill to pay.";
+    paymentsSummaryActionEl.classList.toggle("hidden", isClear);
   }
+  residentHomeBreakdownEl?.classList.toggle("hidden", pendingReview || isClear);
+  document.querySelector(".resident-pay-card .payment-month-paid")?.classList.toggle("hidden", isClear);
+  document.querySelector(".resident-pay-card .resident-balance-breakdown")?.classList.toggle("hidden", isClear);
   if (residentHomeBalanceEl instanceof HTMLElement) {
     residentHomeBalanceEl.textContent = pendingReview
       ? "Billing under review"
@@ -1644,7 +1649,8 @@ function syncResidentPaySummary() {
       ? getPendingReviewBillingMessage()
       : totalOutstanding > 0
         ? `Rent ${formatCurrency(rentOutstanding)} • Utilities ${formatCurrency(utilityOutstanding)}${otherOutstanding > 0 ? ` • Other charges ${formatCurrency(otherOutstanding)}` : ""}`
-        : "You’re all caught up. No rent or utility payment is due right now.";
+        : "";
+    residentHomeSummaryEl.classList.toggle("hidden", isClear);
   }
   if (residentHomeNextDueEl instanceof HTMLElement) {
     residentHomeNextDueEl.textContent = getHomeNextDueMessage(
@@ -1652,7 +1658,7 @@ function syncResidentPaySummary() {
       totalOutstanding,
       rentOutstanding
     );
-    residentHomeNextDueEl.classList.remove("hidden");
+    residentHomeNextDueEl.classList.toggle("hidden", isClear || !residentHomeNextDueEl.textContent);
   }
 
   residentPayOpenButtons.forEach((button) => {
@@ -4615,7 +4621,7 @@ function showSignedOutState() {
   renderUtilityBills([], [], undefined, [], []);
   renderUtilityPayments([]);
   renderOverviewSession();
-  setActiveResidentView("payments");
+  setActiveResidentView("overview");
   resetReportForm();
   syncUtilityPaymentFormFromBalances();
   applyPaymentAccessUi();

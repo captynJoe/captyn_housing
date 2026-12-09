@@ -11,7 +11,7 @@
 // A house set to "not billed" has no new charges, so it qualifies unless it
 // still owes from before.
 
-export type HouseStandingReason = "good_standing" | "rent_overdue" | "utilities_overdue" | "deposit_due" | "not_a_tenant";
+export type HouseStandingReason = "good_standing" | "rent_overdue" | "utilities_overdue" | "deposit_due" | "not_a_tenant" | "identity_mismatch";
 
 export interface HouseStanding {
   eligible: boolean;

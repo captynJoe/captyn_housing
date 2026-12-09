@@ -11,7 +11,7 @@ const APP_ASSETS = [
     "/landlord.css?v=08e8d64a8c",
     "/captyn-theme.css?v=d9fd4fe626",
     "/captyn-theme.js?v=6944e37fb6",
-    "/resident-app/assets/resident.css?v=d4cd4f32f1",
+    "/resident-app/assets/resident.css?v=a47b60441f",
     "/resident-app/assets/resident.js?v=dd301d6be8",
     "/users.js",
     "/user.js",

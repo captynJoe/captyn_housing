@@ -1492,3 +1492,24 @@ html[data-captyn-ui-runtime="typescript"] body {
   }
   .resident-session-mode .resident-pay-card { padding: 13px; }
 }
+
+
+/* Keep the clear-balance home state to one short status and two useful actions. */
+.resident-session-mode .rv-overview .rv-hero.is-clear {
+  display: grid;
+  gap: 8px;
+  padding: 18px;
+}
+.resident-session-mode .rv-overview .rv-hero.is-clear .rv-eyebrow { margin: 0; }
+.resident-session-mode .rv-overview .rv-hero.is-clear .rv-hero-amount { margin: 0; }
+.resident-session-mode .rv-overview .rv-hero.is-clear .rv-hero-actions { margin-top: 2px; }
+.resident-session-mode .rv-overview .rv-stat-grid {
+  gap: 10px;
+  margin-top: 12px;
+}
+.resident-session-mode .resident-pay-card.is-clear .payment-summary-copy .subheading {
+  margin: 0;
+}
+.resident-session-mode .resident-pay-card.is-clear .resident-pay-card-main {
+  min-height: 48px;
+}

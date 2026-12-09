@@ -15420,8 +15420,12 @@ async function bootstrap() {
       }
       const buildingId = normalizeBuildingId(String(req.body?.buildingId ?? ""));
       const variants = phoneVariants(String(req.body?.phone ?? ""));
+      const identityNumber = String(req.body?.identityNumber ?? "").trim();
       if (!buildingId || variants.length === 0) {
         return res.status(400).json({ error: "Send a buildingId and a Kenyan phone number." });
+      }
+      if (identityNumber.length > 80) {
+        return res.status(400).json({ error: "ID or passport number must be 80 characters or fewer." });
       }
 
       const tenancy = await repositoryContext.prisma.tenancy.findFirst({
@@ -15434,14 +15438,32 @@ async function bootstrap() {
         return res.json({ data: standing });
       }
 
-      await refreshRoomBillingHoldCache();
       const houseNumber = normalizeHouseNumber(tenancy.unit.houseNumber);
+      const agreement = await repositoryContext.prisma.tenantAgreement.findUnique({
+        where: { tenancyId: tenancy.id },
+        select: {
+          identityNumber: true,
+          depositKsh: true,
+          depositPaidKsh: true,
+          utilityDepositKsh: true,
+          utilityDepositPaidKsh: true
+        }
+      });
+      if (identityNumber) {
+        const normalizeIdentity = (value: string | null | undefined) =>
+          String(value ?? "").replace(/[\s-]/g, "").toUpperCase();
+        const recordedIdentity = normalizeIdentity(agreement?.identityNumber);
+        const suppliedIdentity = normalizeIdentity(identityNumber);
+        if (!recordedIdentity || recordedIdentity !== suppliedIdentity) {
+          const standing: HouseStanding = { eligible: false, reason: "identity_mismatch", houseNumber, tenancyId: tenancy.id };
+          return res.json({ data: standing });
+        }
+      }
+
+      await refreshRoomBillingHoldCache();
       const rent = rentLedgerService.getRentDue(buildingId, houseNumber);
       const utilityBills = utilityBillingService.listResidentVisibleBillsForHouse(buildingId, houseNumber, undefined, 60);
-      const deposit = await repositoryContext.prisma.tenantAgreement.findUnique({
-        where: { tenancyId: tenancy.id },
-        select: { depositKsh: true, depositPaidKsh: true, utilityDepositKsh: true, utilityDepositPaidKsh: true }
-      });
+      const deposit = agreement;
       return res.json({ data: { ...houseStanding({ houseNumber, rent, utilityBills, deposit }), tenancyId: tenancy.id } });
     } catch (error) {
       return next(error);

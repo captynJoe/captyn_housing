@@ -2,28 +2,31 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { AutomaticMessageRuleService } from "../src/services/automaticMessageRuleService.js";
 
-test("automatic message rules default to sending payment, reminder, and overdue SMS", () => {
+test("automatic message rules default to paused for every building", () => {
   const service = new AutomaticMessageRuleService();
 
-  assert.equal(service.allows("BLDG-1", "payment_receipt"), true);
-  assert.equal(service.allows("BLDG-1", "rent_reminder"), true);
-  assert.equal(service.allows("BLDG-1", "utility_reminder"), true);
-  assert.equal(service.allows("BLDG-1", "overdue_notice"), true);
+  assert.equal(service.allows("BLDG-1", "payment_receipt"), false);
+  assert.equal(service.allows("BLDG-1", "rent_reminder"), false);
+  assert.equal(service.allows("BLDG-1", "utility_reminder"), false);
+  assert.equal(service.allows("BLDG-1", "overdue_notice"), false);
 });
 
 test("automatic message rules can disable specific SMS kinds per building", () => {
   const service = new AutomaticMessageRuleService();
 
   const updated = service.updateForBuilding("BLDG-1", {
+    automaticSmsEnabled: true,
     paymentReceiptsEnabled: false,
+    rentRemindersEnabled: true,
     overdueNoticesEnabled: false
   });
 
+  assert.equal(updated.automaticSmsEnabled, true);
   assert.equal(updated.paymentReceiptsEnabled, false);
   assert.equal(service.allows("BLDG-1", "payment_receipt"), false);
   assert.equal(service.allows("BLDG-1", "rent_reminder"), true);
   assert.equal(service.allows("BLDG-1", "overdue_notice"), false);
-  assert.equal(service.allows("BLDG-2", "payment_receipt"), true);
+  assert.equal(service.allows("BLDG-2", "payment_receipt"), false);
 });
 
 test("automatic message rules import and export persisted state", () => {
@@ -32,6 +35,7 @@ test("automatic message rules import and export persisted state", () => {
     rules: [
       {
         buildingId: "BLDG-1",
+        automaticSmsEnabled: true,
         paymentReceiptsEnabled: true,
         rentRemindersEnabled: false,
         utilityRemindersEnabled: true,
@@ -48,15 +52,17 @@ test("automatic message rules import and export persisted state", () => {
 test("automatic message rules can remove deleted building state", () => {
   const service = new AutomaticMessageRuleService();
   service.updateForBuilding("BLDG-1", {
+    automaticSmsEnabled: true,
     paymentReceiptsEnabled: false
   });
   service.updateForBuilding("BLDG-2", {
+    automaticSmsEnabled: true,
     overdueNoticesEnabled: false
   });
 
   assert.equal(service.removeBuilding("BLDG-1"), true);
   assert.equal(service.removeBuilding("BLDG-1"), false);
-  assert.equal(service.allows("BLDG-1", "payment_receipt"), true);
+  assert.equal(service.allows("BLDG-1", "payment_receipt"), false);
   assert.deepEqual(
     service.exportState().rules.map((item) => item.buildingId),
     ["BLDG-2"]

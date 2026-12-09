@@ -8,6 +8,7 @@ export type AutomaticMessageKind =
   | "general";
 
 export interface AutomaticMessageRules {
+  automaticSmsEnabled: boolean;
   paymentReceiptsEnabled: boolean;
   rentRemindersEnabled: boolean;
   utilityRemindersEnabled: boolean;
@@ -30,12 +31,13 @@ export type AutomaticMessageRuleStateChangeHandler = (
 ) => void | Promise<void>;
 
 export const DEFAULT_AUTOMATIC_MESSAGE_RULES: AutomaticMessageRules = {
-  paymentReceiptsEnabled: true,
-  rentRemindersEnabled: true,
-  utilityRemindersEnabled: true,
-  overdueNoticesEnabled: true,
-  lateFeeNoticesEnabled: true,
-  meterReadingReceiptsEnabled: true
+  automaticSmsEnabled: false,
+  paymentReceiptsEnabled: false,
+  rentRemindersEnabled: false,
+  utilityRemindersEnabled: false,
+  overdueNoticesEnabled: false,
+  lateFeeNoticesEnabled: false,
+  meterReadingReceiptsEnabled: false
 };
 
 function normalizeBuildingId(value: unknown): string {
@@ -56,6 +58,10 @@ function normalizeRules(
   value: Partial<AutomaticMessageRules> | null | undefined
 ): AutomaticMessageRules {
   return {
+    automaticSmsEnabled: normalizeBoolean(
+      value?.automaticSmsEnabled,
+      DEFAULT_AUTOMATIC_MESSAGE_RULES.automaticSmsEnabled
+    ),
     paymentReceiptsEnabled: normalizeBoolean(
       value?.paymentReceiptsEnabled,
       DEFAULT_AUTOMATIC_MESSAGE_RULES.paymentReceiptsEnabled
@@ -149,6 +155,9 @@ export class AutomaticMessageRuleService {
 
     const current = this.getForBuilding(normalizedBuildingId);
     const nextRules: AutomaticMessageRules = { ...current };
+    if (typeof patch.automaticSmsEnabled === "boolean") {
+      nextRules.automaticSmsEnabled = patch.automaticSmsEnabled;
+    }
     if (typeof patch.paymentReceiptsEnabled === "boolean") {
       nextRules.paymentReceiptsEnabled = patch.paymentReceiptsEnabled;
     }
@@ -196,6 +205,9 @@ export class AutomaticMessageRuleService {
 
   allows(buildingId: string, kind: AutomaticMessageKind): boolean {
     const rules = this.getForBuilding(buildingId);
+    if (!rules.automaticSmsEnabled) {
+      return false;
+    }
     if (kind === "payment_receipt") {
       return rules.paymentReceiptsEnabled;
     }

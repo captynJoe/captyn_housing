@@ -6099,6 +6099,7 @@ async function bootstrap() {
   ) => ({
     buildingId: record.buildingId,
     buildingName,
+    automaticSmsEnabled: record.automaticSmsEnabled,
     paymentReceiptsEnabled: record.paymentReceiptsEnabled,
     rentRemindersEnabled: record.rentRemindersEnabled,
     utilityRemindersEnabled: record.utilityRemindersEnabled,
@@ -11678,6 +11679,7 @@ async function bootstrap() {
       const updated = automaticMessageRuleService.updateForBuilding(
         parsed.buildingId,
         {
+          automaticSmsEnabled: parsed.automaticSmsEnabled,
           paymentReceiptsEnabled: parsed.paymentReceiptsEnabled,
           rentRemindersEnabled: parsed.rentRemindersEnabled,
           utilityRemindersEnabled: parsed.utilityRemindersEnabled,

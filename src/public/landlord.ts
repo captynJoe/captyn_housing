@@ -56,6 +56,7 @@ const messageRulesFormEl = document.getElementById("message-rules-form");
 const messageRulesStatusEl = document.getElementById("message-rules-status");
 const messageRulesUpdatedEl = document.getElementById("message-rules-updated");
 const messageAutomationGuideEl = document.getElementById("message-automation-guide");
+const messageRulesEnabledEl = document.getElementById("message-rules-enabled");
 const messageRulePaymentReceiptsEl = document.getElementById(
   "message-rule-payment-receipts"
 );
@@ -781,12 +782,13 @@ const state = {
   automaticMessageRules: {
     buildingId: "",
     buildingName: "",
-    paymentReceiptsEnabled: true,
-    rentRemindersEnabled: true,
-    utilityRemindersEnabled: true,
-    overdueNoticesEnabled: true,
-    lateFeeNoticesEnabled: true,
-    meterReadingReceiptsEnabled: true,
+    automaticSmsEnabled: false,
+    paymentReceiptsEnabled: false,
+    rentRemindersEnabled: false,
+    utilityRemindersEnabled: false,
+    overdueNoticesEnabled: false,
+    lateFeeNoticesEnabled: false,
+    meterReadingReceiptsEnabled: false,
     rentPaymentWindowDays: 5,
     rentGraceDays: 5,
     lateRentPenaltyEnabled: false,
@@ -1375,30 +1377,31 @@ function setAutomaticMessageRules(rules = {}) {
   state.automaticMessageRules = {
     buildingId: String(rules.buildingId ?? state.selectedMessageBuildingId ?? ""),
     buildingName: String(rules.buildingName ?? ""),
+    automaticSmsEnabled: rules.automaticSmsEnabled === true,
     paymentReceiptsEnabled:
       typeof rules.paymentReceiptsEnabled === "boolean"
         ? rules.paymentReceiptsEnabled
-        : true,
+        : false,
     rentRemindersEnabled:
       typeof rules.rentRemindersEnabled === "boolean"
         ? rules.rentRemindersEnabled
-        : true,
+        : false,
     utilityRemindersEnabled:
       typeof rules.utilityRemindersEnabled === "boolean"
         ? rules.utilityRemindersEnabled
-        : true,
+        : false,
     overdueNoticesEnabled:
       typeof rules.overdueNoticesEnabled === "boolean"
         ? rules.overdueNoticesEnabled
-        : true,
+        : false,
     lateFeeNoticesEnabled:
       typeof rules.lateFeeNoticesEnabled === "boolean"
         ? rules.lateFeeNoticesEnabled
-        : true,
+        : false,
     meterReadingReceiptsEnabled:
       typeof rules.meterReadingReceiptsEnabled === "boolean"
         ? rules.meterReadingReceiptsEnabled
-        : true,
+        : false,
     rentPaymentWindowDays: Math.max(1, Number(rules.rentPaymentWindowDays ?? 5)),
     rentGraceDays: Math.max(0, Number(rules.rentGraceDays ?? 5)),
     lateRentPenaltyEnabled: rules.lateRentPenaltyEnabled === true,
@@ -1461,6 +1464,10 @@ function renderAutomaticMessageRules() {
   }
 
   const disabled = !selectedBuildingId;
+  if (messageRulesEnabledEl instanceof HTMLInputElement) {
+    messageRulesEnabledEl.checked = rules.automaticSmsEnabled === true;
+    messageRulesEnabledEl.disabled = disabled;
+  }
   const pairs = [
     [messageRulePaymentReceiptsEl, rules.paymentReceiptsEnabled],
     [messageRuleRentRemindersEl, rules.rentRemindersEnabled],
@@ -1472,7 +1479,7 @@ function renderAutomaticMessageRules() {
 
   pairs.forEach(([element, checked]) => {
     if (element instanceof HTMLInputElement) {
-      element.checked = checked !== false;
+      element.checked = checked === true;
       element.disabled = disabled;
     }
   });
@@ -1488,20 +1495,21 @@ function renderMessageAutomationGuide(rules, disabled = false) {
   const paymentDays = Math.max(1, Math.round(Number(rules.rentPaymentWindowDays ?? 5)));
   const graceDays = Math.max(0, Math.round(Number(rules.rentGraceDays ?? 5)));
   const penaltyAmount = Math.max(0, Math.round(Number(rules.lateRentPenaltyAmountKsh ?? 0)));
+  const automaticSmsEnabled = rules.automaticSmsEnabled === true;
   const feeConfigured = rules.lateRentPenaltyEnabled === true && penaltyAmount > 0;
-  const feeSmsEnabled = rules.lateFeeNoticesEnabled !== false;
+  const feeSmsEnabled = automaticSmsEnabled && rules.lateFeeNoticesEnabled === true;
   const overdueStartsOn = paymentDays === 1 ? "after the due day" : `after ${paymentDays} payment-window days`;
   const feeStartsOn = `the end of each house's ${paymentDays}-day payment window plus its configured grace period`;
   const items = [
     {
       name: "Rent reminders",
-      active: rules.rentRemindersEnabled !== false,
+      active: automaticSmsEnabled && rules.rentRemindersEnabled === true,
       trigger: "3 days before, 1 day before, and on the configured due date when rent remains unpaid. A house billing hold suppresses a reminder for that cycle.",
       example: "Rent balance KSh [balance] is due [in 3 days / tomorrow / today]."
     },
     {
       name: "Rent overdue notice",
-      active: rules.overdueNoticesEnabled !== false,
+      active: automaticSmsEnabled && rules.overdueNoticesEnabled === true,
       trigger: `Starts ${overdueStartsOn}; repeats at most once per calendar week while a balance remains. An active payment promise suppresses it until its promised date.`,
       example: "Rent is overdue by [days]. Outstanding balance is KSh [balance]."
     },
@@ -1527,25 +1535,25 @@ function renderMessageAutomationGuide(rules, disabled = false) {
     },
     {
       name: "Payment arrangement",
-      active: rules.rentRemindersEnabled !== false,
+      active: automaticSmsEnabled && rules.rentRemindersEnabled === true,
       trigger: "When management records a payment promise, the tenant is notified immediately; the sweep reminds them the day before and notifies management of a missed promise. A current promise suppresses ordinary rent reminders until its date.",
       example: "Management recorded your agreement to pay KSh [balance] by [promised date]."
     },
     {
       name: "Utility reminders",
-      active: rules.utilityRemindersEnabled !== false,
+      active: automaticSmsEnabled && rules.utilityRemindersEnabled === true,
       trigger: "3 days before and 1 day before a utility bill is due, then at most once per calendar week while it remains unpaid.",
       example: "[Water / Electricity] balance KSh [balance] is due [date] / overdue."
     },
     {
       name: "Payment receipts",
-      active: rules.paymentReceiptsEnabled !== false,
+      active: automaticSmsEnabled && rules.paymentReceiptsEnabled === true,
       trigger: "When a rent or utility payment has been recorded and applied to the tenant's account.",
       example: "Payment of KSh [amount] received. Updated balance: KSh [balance]."
     },
     {
       name: "Meter reading confirmation",
-      active: rules.meterReadingReceiptsEnabled !== false,
+      active: automaticSmsEnabled && rules.meterReadingReceiptsEnabled === true,
       trigger: "After a meter reading is accepted and saved for the house.",
       example: "Your [water / electricity] reading is recorded. View the updated bill in your resident account."
     }
@@ -1555,7 +1563,7 @@ function renderMessageAutomationGuide(rules, disabled = false) {
   heading.textContent = "Automated message conditions";
   const intro = document.createElement("p");
   intro.className = "status-text";
-  intro.textContent = `Rent timing uses each house's due date, the ${paymentDays}-day payment window, and ${graceDays} additional grace day${graceDays === 1 ? "" : "s"}. A house-level grace setting overrides the building setting. Fee settings are building-wide.`;
+  intro.textContent = `${automaticSmsEnabled ? "Automatic SMS is enabled for this building." : "Automatic SMS is paused for this building; no automated messages will be sent."} Rent timing uses each house's due date, the ${paymentDays}-day payment window, and ${graceDays} additional grace day${graceDays === 1 ? "" : "s"}. A house-level grace setting overrides the building setting. Fee settings are building-wide.`;
   const table = document.createElement("div");
   table.className = "message-automation-list";
   for (const item of items) {
@@ -5411,6 +5419,7 @@ async function saveAutomaticMessageRules(event) {
       },
       body: JSON.stringify({
         buildingId,
+        automaticSmsEnabled: Boolean(messageRulesEnabledEl?.checked),
         paymentReceiptsEnabled: Boolean(messageRulePaymentReceiptsEl?.checked),
         rentRemindersEnabled: Boolean(messageRuleRentRemindersEl?.checked),
         utilityRemindersEnabled: Boolean(messageRuleUtilityRemindersEl?.checked),

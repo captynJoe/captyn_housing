@@ -826,6 +826,20 @@ body.landlord-simple-manager-role .landlord-side-panel .metrics-panel {
   font-size: 0.98rem;
 }
 
+.message-automation-master-row {
+  min-height: 46px;
+  padding: 11px 13px;
+  border: 1px solid rgba(15, 62, 87, 0.2);
+  border-radius: 9px;
+  background: rgba(15, 62, 87, 0.05);
+  color: #102331;
+  font-weight: 850;
+}
+
+.message-automation-master-help {
+  margin: -5px 0 2px;
+}
+
 .message-center-rule-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));

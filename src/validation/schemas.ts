@@ -315,6 +315,7 @@ export const landlordMessageDraftUpdateSchema = z.object({
 export const landlordAutomaticMessageRulesUpdateSchema = z
   .object({
     buildingId: nonEmptyString.max(120),
+    automaticSmsEnabled: z.boolean().optional(),
     paymentReceiptsEnabled: z.boolean().optional(),
     rentRemindersEnabled: z.boolean().optional(),
     utilityRemindersEnabled: z.boolean().optional(),
@@ -324,6 +325,7 @@ export const landlordAutomaticMessageRulesUpdateSchema = z
   })
   .refine(
     (value) =>
+      typeof value.automaticSmsEnabled === "boolean" ||
       typeof value.paymentReceiptsEnabled === "boolean" ||
       typeof value.rentRemindersEnabled === "boolean" ||
       typeof value.utilityRemindersEnabled === "boolean" ||

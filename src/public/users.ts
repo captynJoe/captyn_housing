@@ -1134,7 +1134,9 @@ function currentMonthKey() {
 }
 
 function getRentOutstandingBalance() {
-  return toPositiveNumber(state.rentDue?.balanceKsh);
+  return toPositiveNumber(
+    state.rentDue?.rentAmountDueNowKsh ?? state.rentDue?.balanceKsh
+  );
 }
 
 function getExpenseOutstandingBalance() {
@@ -1268,13 +1270,13 @@ function updateRentPaymentGuidance() {
   const enteredAmount = toPositiveNumber(rentPaymentAmountEl.value);
 
   if (balance <= 0) {
-    rentPaymentRemainingEl.textContent = `Your rent balance is clear right now.${monthCopy}`;
+    rentPaymentRemainingEl.textContent = `No rent amount is due right now.${monthCopy}`;
     return;
   }
 
   if (enteredAmount <= 0) {
     const suggestedStarter = computeSuggestedStarterAmount(balance);
-    rentPaymentRemainingEl.textContent = `Rent balance open: ${formatCurrency(
+    rentPaymentRemainingEl.textContent = `Rent amount due now: ${formatCurrency(
       balance
     )}. Suggested start today: ${formatCurrency(
       suggestedStarter
@@ -1283,7 +1285,7 @@ function updateRentPaymentGuidance() {
   }
 
   if (enteredAmount >= balance) {
-    rentPaymentRemainingEl.textContent = `This payment clears the full rent balance of ${formatCurrency(
+    rentPaymentRemainingEl.textContent = `This covers the rent amount currently due: ${formatCurrency(
       balance
     )}.${monthCopy}`;
     return;
@@ -1419,13 +1421,13 @@ function applyResidentPaymentShortcut(shortcut) {
   if (shortcut === "rent-full") {
     const rentOutstanding = getRentOutstandingBalance();
     if (rentOutstanding <= 0) {
-      showFeedback("No rent balance is open right now.", "info");
+      showFeedback("No rent amount is due right now.", "info");
       return;
     }
 
     if (!RESIDENT_ONLINE_RENT_PAYMENT_ENABLED) {
       showFeedback(
-        `Rent balance is ${formatCurrency(rentOutstanding)}. Use the payment instructions and include your house reference.`,
+        `Rent amount due now is ${formatCurrency(rentOutstanding)}. Use the payment instructions and include your house reference.`,
         "info"
       );
       focusResidentPaymentSection(paymentInstructionsCardEl, null);
@@ -1529,6 +1531,12 @@ function formatHomeDueDate(value) {
 function getHomeNextDueMessage(pendingReview, totalOutstanding, rentOutstanding) {
   if (pendingReview) return "Billing details unlock after management approves your access.";
   if (totalOutstanding <= 0) return "";
+  if (
+    rentOutstanding > 0 &&
+    toPositiveNumber(state.rentDue?.rentArrearsKsh ?? state.rentDue?.arrearsKsh) > 0
+  ) {
+    return `Rent includes arrears from earlier months. ${formatCurrency(rentOutstanding)} is due now.`;
+  }
 
   const dueItems = [];
   if (rentOutstanding > 0 && state.rentDue?.dueDate) {
@@ -1714,8 +1722,8 @@ function setResidentPayMode(mode, options = {}) {
       residentPayNoteEl.textContent = getPendingReviewBillingMessage();
     } else if (isRent && (!RESIDENT_ONLINE_RENT_PAYMENT_ENABLED || !isRentPaymentEnabled())) {
       residentPayNoteEl.textContent = balance > 0
-        ? `Rent balance is ${formatCurrency(balance)}. Use the other payment options below and include your house number.`
-        : "Rent is clear right now. Payment instructions are available if needed.";
+        ? `Rent amount due now is ${formatCurrency(balance)}. Use the other payment options below and include your house number.`
+        : "No rent amount is due right now. Payment instructions are available if needed.";
     } else if (isRent) {
       residentPayNoteEl.textContent = `Send an M-PESA prompt for ${formatCurrency(balance)} rent.`;
     } else {
@@ -3613,13 +3621,36 @@ function renderRentDue(rentDue, fallbackMessage) {
   keyvals.className = "rent-keyvals";
   const rentSetup = rentDue.rentSetup ?? {};
   const paymentDueDay = rentDue.paymentDueDay ?? rentSetup.paymentDueDay;
+  const rentAmountDueNowKsh = toPositiveNumber(
+    rentDue.rentAmountDueNowKsh ?? rentDue.balanceKsh
+  );
   keyvals.innerHTML = `
     <div>
       <dt>Monthly Rent</dt>
       <dd>${formatCurrency(rentDue.monthlyRentKsh)}</dd>
     </div>
     <div>
-      <dt>Balance</dt>
+      <dt>Rent This Month</dt>
+      <dd>${formatCurrency(rentDue.rentCurrentMonthDueKsh ?? rentDue.currentMonthOutstandingKsh ?? rentDue.balanceKsh)}</dd>
+    </div>
+    <div>
+      <dt>Arrears from Earlier Months</dt>
+      <dd>${formatCurrency(rentDue.rentArrearsKsh ?? rentDue.arrearsKsh ?? 0)}</dd>
+    </div>
+    <div>
+      <dt>Late Fee Due This Month</dt>
+      <dd>${formatCurrency(rentDue.rentMonthPenaltyDueKsh ?? rentDue.currentMonthLatePenaltyKsh ?? 0)}</dd>
+    </div>
+    <div>
+      <dt>Rent Not Yet Due</dt>
+      <dd>${formatCurrency(rentDue.rentNotYetDueKsh ?? 0)}</dd>
+    </div>
+    <div>
+      <dt>Amount Due Now</dt>
+      <dd>${formatCurrency(rentAmountDueNowKsh)}</dd>
+    </div>
+    <div>
+      <dt>Total Rent Balance</dt>
       <dd>${formatCurrency(rentDue.balanceKsh)}</dd>
     </div>
     <div>
@@ -3644,7 +3675,7 @@ function renderRentDue(rentDue, fallbackMessage) {
     </div>
     <div>
       <dt>Due Date</dt>
-      <dd>${formatDateTime(rentDue.dueDate)}</dd>
+      <dd>${formatDateTime(rentDue.rentMonthDueDate ?? rentDue.dueDate)}</dd>
     </div>
     <div>
       <dt>Due Day</dt>
@@ -3652,7 +3683,7 @@ function renderRentDue(rentDue, fallbackMessage) {
     </div>
     <div>
       <dt>Overdue Starts</dt>
-      <dd>${formatDateTime(rentDue.overdueStartsAt ?? rentDue.dueDate)}</dd>
+      <dd>${formatDateTime(rentDue.overdueStartsAt ?? rentDue.rentMonthDueDate ?? rentDue.dueDate)}</dd>
     </div>
     <div>
       <dt>Grace Days</dt>
@@ -3687,9 +3718,9 @@ function renderRentDue(rentDue, fallbackMessage) {
     rentDueEl.append(promise);
   }
 
-  if (!String(rentPaymentAmountEl.value ?? "").trim() && rentDue.balanceKsh > 0) {
+  if (!String(rentPaymentAmountEl.value ?? "").trim() && rentAmountDueNowKsh > 0) {
     rentPaymentAmountEl.value = formatAmountValue(
-      computeSuggestedStarterAmount(rentDue.balanceKsh)
+      computeSuggestedStarterAmount(rentAmountDueNowKsh)
     );
   }
 

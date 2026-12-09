@@ -96,6 +96,23 @@ test("older arrears sit behind this month's rent", () => {
   assert.equal(figures.earlierDueKsh, 13_000);
 });
 
+test("splits current rent and earlier arrears from rent billed for next month", () => {
+  const figures = rentMonthFigures({
+    month: NOV,
+    monthlyRentKsh: 5_000,
+    balanceKsh: 12_000,
+    cycleMonth: "2026-12",
+    isBilled: billed
+  });
+
+  const amountDueNowKsh = figures.dueKsh + figures.penaltyDueKsh + figures.earlierDueKsh;
+  const rentNotYetDueKsh = 12_000 - amountDueNowKsh;
+  assert.equal(figures.dueKsh, 5_000);
+  assert.equal(figures.earlierDueKsh, 2_000);
+  assert.equal(amountDueNowKsh, 7_000);
+  assert.equal(rentNotYetDueKsh, 5_000);
+});
+
 test("a house not billed this month has no rent scheduled", () => {
   const figures = rentMonthFigures({
     month: NOV,

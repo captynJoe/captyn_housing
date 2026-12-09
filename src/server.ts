@@ -7516,25 +7516,38 @@ async function bootstrap() {
       0,
       Math.round(Number(ledgerRentDue?.totalLatePenaltyKsh ?? currentMonthLatePenaltyKsh))
     );
-    const currentCycleChargeKsh = configuredMonthlyRentKsh + currentMonthLatePenaltyKsh;
-    const currentMonthOutstandingKsh =
-      ledgerRentDue?.currentMonthOutstandingKsh ??
-      (currentCycleChargeKsh > 0 ? Math.min(balanceKsh, currentCycleChargeKsh) : balanceKsh);
-    const currentMonthPaidKsh =
-      ledgerRentDue?.currentMonthPaidKsh ??
-      (currentCycleChargeKsh > 0
-        ? Math.max(0, currentCycleChargeKsh - currentMonthOutstandingKsh)
-        : 0);
-    const statusDetails = buildResidentRentStatusDetails(
-      balanceKsh,
-      dueDate,
-      configuredPaymentWindowDays,
-      configuredGraceDays
-    );
     const safeDueDate = new Date(dueDate);
     const currentBillingMonth = Number.isNaN(safeDueDate.getTime())
       ? billingMonthFromDate(new Date())
       : billingMonthFromDate(safeDueDate);
+    const rentMonth = rentMonthFigures({
+      month: billingMonthFromDate(new Date()),
+      monthlyRentKsh: configuredMonthlyRentKsh,
+      balanceKsh,
+      cycleMonth: ledgerRentDue?.currentBillingMonth ?? currentBillingMonth,
+      cycleDueDate: dueDate,
+      schedulePolicy: rentSchedulePolicyFor(session.buildingId, normalizedHouseNumber),
+      isBilled: (month) =>
+        !isRoomBillingHeld({
+          buildingId: session.buildingId,
+          houseNumber: normalizedHouseNumber,
+          kind: "rent",
+          billingMonth: month
+        }),
+      latePenaltyCharges: ledgerRentDue?.latePenaltyCharges
+    });
+    const rentAmountDueNowKsh =
+      rentMonth.dueKsh + rentMonth.penaltyDueKsh + rentMonth.earlierDueKsh;
+    const rentNotYetDueKsh = Math.max(0, balanceKsh - rentAmountDueNowKsh);
+    const statusDetails = buildResidentRentStatusDetails(
+      rentAmountDueNowKsh,
+      rentMonth.dueDate ?? dueDate,
+      configuredPaymentWindowDays,
+      configuredGraceDays
+    );
+    if (rentMonth.earlierDueKsh > 0) {
+      statusDetails.status = "overdue";
+    }
 
     return {
       rentConfigured: true,
@@ -7552,10 +7565,16 @@ async function bootstrap() {
         paymentStatus:
           ledgerRentDue?.paymentStatus ?? (balanceKsh <= 0 ? "paid" : "not_paid"),
         currentBillingMonth: ledgerRentDue?.currentBillingMonth ?? currentBillingMonth,
-        paidAmountKsh: currentMonthPaidKsh,
-        currentMonthPaidKsh,
-        currentMonthOutstandingKsh,
-        arrearsKsh: Math.max(0, balanceKsh - currentMonthOutstandingKsh),
+        paidAmountKsh: rentMonth.paidKsh,
+        currentMonthPaidKsh: rentMonth.paidKsh,
+        currentMonthOutstandingKsh: rentMonth.dueKsh,
+        arrearsKsh: rentMonth.earlierDueKsh,
+        rentCurrentMonthDueKsh: rentMonth.dueKsh,
+        rentArrearsKsh: rentMonth.earlierDueKsh,
+        rentMonthPenaltyDueKsh: rentMonth.penaltyDueKsh,
+        rentMonthDueDate: rentMonth.dueDate ?? dueDate,
+        rentNotYetDueKsh,
+        rentAmountDueNowKsh,
         totalPaidKsh: ledgerRentDue?.totalPaidKsh ?? 0,
         currentMonthLatePenaltyKsh,
         totalLatePenaltyKsh,

@@ -649,7 +649,11 @@
                 <input id="building-defaults-meter-reading-day" type="number" min="1" max="31" step="1" />
               </label>
               <label>
-                Rent Grace Days
+                Rent Payment Window (days)
+                <input id="building-defaults-rent-payment-window-days" type="number" min="1" max="31" step="1" />
+              </label>
+              <label>
+                Rent Grace Days (after payment window)
                 <input id="building-defaults-rent-grace-days" type="number" min="0" max="31" step="1" />
               </label>
               <label class="checkbox-row building-defaults-full-width">
@@ -715,13 +719,14 @@
               </label>
               <label class="checkbox-row">
                 <input id="message-rule-late-fees" type="checkbox" />
-                Late fee applied
+                Late fee warnings and notices
               </label>
               <label class="checkbox-row">
                 <input id="message-rule-meter-readings" type="checkbox" />
                 Meter reading recorded
               </label>
             </div>
+            <div id="message-automation-guide" class="message-automation-guide" aria-live="polite"></div>
             <div class="message-center-compose-actions">
               <button id="message-rules-save-btn" type="submit">Save</button>
             </div>
@@ -1674,7 +1679,7 @@
                   maxlength="250"
                   placeholder="0712345678, 0723456789"
                 ></textarea>
-                <small>Separate numbers with commas or new lines. Up to 10 recipients.</small>
+                <small>Separate numbers with commas or new lines. Up to 3 recipients.</small>
               </label>
             </div>
             <p id="message-recipient-summary" class="message-recipient-summary status-text" aria-live="polite">This sends to one house.</p>
@@ -2442,6 +2447,6 @@
       <section id="landlord-error" class="error-box hidden"></section>
     </main>
 
-    <script type="module" src="/landlord.js?v=355d0ebaa4"></script>
+    <script type="module" src="/landlord.js?v=e1b01639f7"></script>
   </body>
 </html>

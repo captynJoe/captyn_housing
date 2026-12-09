@@ -1212,8 +1212,8 @@ function updateMessageCenterRecipientFields() {
         messageRecipientSummaryEl.textContent = nextScope === "building"
             ? `This sends to all active tenants in ${buildingName}.`
             : nextScope === "phone"
-                ? phoneNumbers.length > 10
-                    ? "Choose no more than 10 phone numbers."
+                ? phoneNumbers.length > 3
+                    ? "Choose no more than 3 phone numbers."
                     : phoneNumbers.length === 1
                         ? `This sends to ${phoneNumbers[0]}.`
                         : phoneNumbers.length > 1
@@ -1236,7 +1236,7 @@ function updateMessageCharacterCount() {
     if (messageSendBtnEl instanceof HTMLButtonElement) {
         const phoneScope = String(messageRecipientScopeEl?.value || "room") === "phone";
         const phoneNumbers = getMessagePhoneNumbers();
-        messageSendBtnEl.disabled = !state.messageCenterSms?.enabled || state.buildings.length === 0 || !body || overLimit || (phoneScope && (!phoneNumbers.length || phoneNumbers.length > 10));
+        messageSendBtnEl.disabled = !state.messageCenterSms?.enabled || state.buildings.length === 0 || !body || overLimit || (phoneScope && (!phoneNumbers.length || phoneNumbers.length > 3));
     }
 }
 function renderMessageCenter() {
@@ -4410,8 +4410,8 @@ async function submitMessageCenter(event) {
         await sendMessageDraft(state.messageDraftId, { title, message });
         return;
     }
-    if (scope === "phone" && (phoneNumbers.length === 0 || phoneNumbers.length > 10)) {
-        showError("Enter between 1 and 10 valid phone numbers, separated by commas or new lines.");
+    if (scope === "phone" && (phoneNumbers.length === 0 || phoneNumbers.length > 3)) {
+        showError("Enter between 1 and 3 valid phone numbers, separated by commas or new lines.");
         return;
     }
     if (scope === "phone" && phoneNumbers.length > 1) {

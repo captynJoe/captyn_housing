@@ -61,6 +61,10 @@ const roomManagementStatusEl = document.getElementById("room-management-status")
 const roomResidentPhoneFormEl = document.getElementById("room-resident-phone-form");
 const roomResidentPhoneStatusEl = document.getElementById("room-resident-phone-status");
 const roomResidentPhoneSubmitEl = document.getElementById("room-resident-phone-submit");
+const roomMoveOutNoticeFormEl = document.getElementById("room-move-out-notice-form");
+const roomMoveOutNoticeStatusEl = document.getElementById("room-move-out-notice-status");
+const roomMoveOutNoticeSubmitEl = document.getElementById("room-move-out-notice-submit");
+const roomMoveOutNoticesListEl = document.getElementById("room-move-out-notices-list");
 const roomPaymentDayFormEl = document.getElementById("room-payment-day-form");
 const roomPaymentDayStatusEl = document.getElementById("room-payment-day-status");
 const roomPaymentDaySubmitEl = document.getElementById("room-payment-day-submit");
@@ -107,6 +111,7 @@ const state = {
   loading: false,
   formSaving: false,
   data: null,
+  moveOutNotices: [],
   balanceConfirmResolve: null,
   balanceConfirmPreviousFocus: null
 };
@@ -1481,6 +1486,12 @@ function renderManagementForms(payload) {
 
   if (roomResidentPhoneFormEl instanceof HTMLFormElement) {
     setFormFieldValue(roomResidentPhoneFormEl, "phoneNumber", room.residentPhone ?? "");
+    const additionalPhones = Array.isArray(room.messageRecipientPhones)
+      ? room.messageRecipientPhones.map((phone) => String(phone ?? "")).slice(0, 2)
+      : [];
+    roomResidentPhoneFormEl.querySelectorAll('input[name="additionalPhoneNumber"]').forEach((input, index) => {
+      if (input instanceof HTMLInputElement) input.value = additionalPhones[index] ?? "";
+    });
     setFormControlsEnabled(roomResidentPhoneFormEl, canEditAgreement);
     if (roomResidentPhoneSubmitEl instanceof HTMLButtonElement) {
       roomResidentPhoneSubmitEl.disabled = !canEditAgreement || state.formSaving;
@@ -1489,6 +1500,17 @@ function renderManagementForms(payload) {
       roomResidentPhoneStatusEl.textContent = canEditAgreement
         ? "Changing this number signs the resident out and clears pending verification codes."
         : "An active resident is required to edit this number.";
+    }
+  }
+
+  if (roomMoveOutNoticeFormEl instanceof HTMLFormElement) {
+    const canIssueNotice = Boolean(room.hasActiveResident) && String(state.role ?? "") !== "caretaker";
+    setFormControlsEnabled(roomMoveOutNoticeFormEl, canIssueNotice);
+    if (roomMoveOutNoticeSubmitEl instanceof HTMLButtonElement) {
+      roomMoveOutNoticeSubmitEl.disabled = !canIssueNotice || state.formSaving;
+    }
+    if (!canIssueNotice && roomMoveOutNoticeStatusEl instanceof HTMLElement) {
+      roomMoveOutNoticeStatusEl.textContent = "An active resident and landlord access are required to issue a notice.";
     }
   }
 
@@ -2255,19 +2277,113 @@ async function saveResidentPhone(event) {
   if (!(roomResidentPhoneFormEl instanceof HTMLFormElement) || state.formSaving || !canEditTenantDetails()) return;
   const formData = new FormData(roomResidentPhoneFormEl);
   const phoneNumber = String(formData.get("phoneNumber") ?? "").trim();
+  const additionalPhoneNumbers = formData.getAll("additionalPhoneNumber")
+    .map((value) => String(value ?? "").trim())
+    .filter(Boolean)
+    .slice(0, 2);
   if (!phoneNumber) return;
   setRoomFormsSaving(true);
   if (roomResidentPhoneStatusEl instanceof HTMLElement) roomResidentPhoneStatusEl.textContent = "Updating resident phone number…";
   try {
     await requestJson(
       `/api/landlord/buildings/${encodeURIComponent(state.buildingId)}/houses/${encodeURIComponent(state.houseNumber)}/resident-phone`,
-      { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ phoneNumber }) }
+      { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ phoneNumber, additionalPhoneNumbers }) }
     );
-    if (roomResidentPhoneStatusEl instanceof HTMLElement) roomResidentPhoneStatusEl.textContent = "Resident phone number updated. The resident must sign in again using the new number.";
+    if (roomResidentPhoneStatusEl instanceof HTMLElement) roomResidentPhoneStatusEl.textContent = "Phone recipients updated. If the main number changed, the resident must sign in again using the new number.";
     await loadRoomAccount();
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unable to update resident phone number.";
     if (roomResidentPhoneStatusEl instanceof HTMLElement) roomResidentPhoneStatusEl.textContent = message;
+    showError(message);
+  } finally {
+    setRoomFormsSaving(false);
+  }
+}
+
+function renderMoveOutNotices() {
+  if (!(roomMoveOutNoticesListEl instanceof HTMLElement)) return;
+  roomMoveOutNoticesListEl.replaceChildren();
+  if (!state.moveOutNotices.length) {
+    const empty = document.createElement("p");
+    empty.className = "status-text";
+    empty.textContent = "No formal move-out notices have been issued for this house.";
+    roomMoveOutNoticesListEl.append(empty);
+    return;
+  }
+  for (const notice of state.moveOutNotices) {
+    const card = document.createElement("article");
+    card.className = "stack-item";
+    const heading = document.createElement("strong");
+    heading.textContent = notice.title || "Move-out notice";
+    const status = document.createElement("p");
+    status.className = "item-details";
+    status.textContent = notice.status === "acknowledged"
+      ? `Receipt acknowledged ${formatDateTime(notice.acknowledgedAt)}.`
+      : "Waiting for the resident to acknowledge receipt.";
+    const issued = document.createElement("p");
+    issued.className = "item-details";
+    issued.textContent = `Issued by ${notice.issuedByName || "Management"} · ${formatDateTime(notice.issuedAt)}${notice.moveOutDate ? ` · Move-out date ${formatDateOnly(notice.moveOutDate)}` : ""}`;
+    const body = document.createElement("p");
+    body.className = "item-details";
+    body.textContent = notice.body || "";
+    card.append(heading, status, issued, body);
+    if (Number(notice.smsFailedCount ?? 0) > 0) {
+      const delivery = document.createElement("p");
+      delivery.className = "item-details";
+      delivery.textContent = `SMS delivery failed for ${notice.smsFailedCount} recipient${notice.smsFailedCount === 1 ? "" : "s"}.`;
+      card.append(delivery);
+    }
+    if (notice.acknowledgmentNote) {
+      const note = document.createElement("p");
+      note.className = "item-details";
+      note.textContent = `Resident note: ${notice.acknowledgmentNote}`;
+      card.append(note);
+    }
+    roomMoveOutNoticesListEl.append(card);
+  }
+}
+
+async function loadMoveOutNotices() {
+  if (!state.buildingId || !state.houseNumber) return;
+  try {
+    const payload = await requestJson(
+      `/api/landlord/buildings/${encodeURIComponent(state.buildingId)}/houses/${encodeURIComponent(state.houseNumber)}/move-out-notices`
+    );
+    state.moveOutNotices = Array.isArray(payload?.data) ? payload.data : [];
+  } catch (error) {
+    state.moveOutNotices = [];
+    if (roomMoveOutNoticeStatusEl instanceof HTMLElement) {
+      roomMoveOutNoticeStatusEl.textContent = error instanceof Error ? error.message : "Unable to load move-out notices.";
+    }
+  }
+  renderMoveOutNotices();
+}
+
+async function saveMoveOutNotice(event) {
+  event.preventDefault();
+  if (!(roomMoveOutNoticeFormEl instanceof HTMLFormElement) || state.formSaving || !canEditTenantDetails()) return;
+  const formData = new FormData(roomMoveOutNoticeFormEl);
+  const title = String(formData.get("title") ?? "").trim();
+  const body = String(formData.get("body") ?? "").trim();
+  const moveOutDate = String(formData.get("moveOutDate") ?? "").trim() || undefined;
+  if (!title || !body) return;
+  setRoomFormsSaving(true);
+  if (roomMoveOutNoticeStatusEl instanceof HTMLElement) roomMoveOutNoticeStatusEl.textContent = "Issuing the notice and sending SMS…";
+  try {
+    const result = await requestJson(
+      `/api/landlord/buildings/${encodeURIComponent(state.buildingId)}/houses/${encodeURIComponent(state.houseNumber)}/move-out-notices`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title, body, moveOutDate })
+      }
+    );
+    roomMoveOutNoticeFormEl.reset();
+    if (roomMoveOutNoticeStatusEl instanceof HTMLElement) roomMoveOutNoticeStatusEl.textContent = result.message || "Notice issued.";
+    await loadMoveOutNotices();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Unable to issue the notice.";
+    if (roomMoveOutNoticeStatusEl instanceof HTMLElement) roomMoveOutNoticeStatusEl.textContent = message;
     showError(message);
   } finally {
     setRoomFormsSaving(false);
@@ -2656,6 +2772,7 @@ async function loadRoomAccount() {
     state.role = payload?.role || state.role;
     state.data = payload?.data ?? null;
     renderRoomAccount(state.data);
+    void loadMoveOutNotices();
     setStatus(
       `Signed in as ${formatRoleLabel(state.role)}. Room account refreshed ${formatDateTime(
         new Date().toISOString()
@@ -2914,6 +3031,7 @@ roomBillingHoldScopeEl?.addEventListener("change", syncBillingHoldUtilityVisibil
 roomBillingHoldFormEl?.addEventListener("submit", createBillingHold);
 roomBillingHoldsEl?.addEventListener("click", handleBillingHoldClick);
 roomResidentPhoneFormEl?.addEventListener("submit", saveResidentPhone);
+roomMoveOutNoticeFormEl?.addEventListener("submit", saveMoveOutNotice);
 roomPaymentDayFormEl?.addEventListener("submit", savePaymentDay);
 roomAgreementFormEl?.addEventListener("submit", saveRoomAgreement);
 roomRentSetupFormEl?.addEventListener("submit", saveRoomRentSetup);

@@ -7,7 +7,13 @@
 // before it is due), then this month's late penalty, then this month's rent,
 // then older arrears.
 
-import { rentStage, shiftDueDate, type RentStage } from "./rentSchedule.js";
+import {
+  DEFAULT_RENT_SCHEDULE_POLICY,
+  rentStage,
+  shiftDueDate,
+  type RentSchedulePolicy,
+  type RentStage
+} from "./rentSchedule.js";
 
 export interface RentMonthInput {
   month: string;
@@ -18,6 +24,7 @@ export interface RentMonthInput {
   // Due date of the ledger's current cycle; gives this month's due day.
   cycleDueDate?: string;
   now?: Date;
+  schedulePolicy?: Partial<RentSchedulePolicy>;
   isBilled: (month: string) => boolean;
   latePenaltyCharges?: Array<{ billingMonth: string; amountKsh: number }>;
   payments?: Array<{ paidAt: string; amountKsh: number; rentAmountKsh?: number }>;
@@ -100,7 +107,7 @@ export function rentMonthFigures(input: RentMonthInput): RentMonthFigures {
       : dueKsh + penaltyDueKsh <= 0
         ? "paid"
         : dueDate
-          ? rentStage(dueDate, input.now)
+          ? rentStage(dueDate, input.now, input.schedulePolicy ?? DEFAULT_RENT_SCHEDULE_POLICY)
           : "due";
 
   return {
@@ -158,6 +165,7 @@ export interface RentMonthAtCloseInput {
   creditKsh?: number;
   // Due date of the ledger's current cycle.
   cycleDueDate: string;
+  schedulePolicy?: Partial<RentSchedulePolicy>;
   isBilled: (month: string) => boolean;
   latePenaltyCharges?: Array<{ billingMonth: string; amountKsh: number; appliedAt: string }>;
   payments?: Array<{ paidAt: string; amountKsh: number; rentAmountKsh?: number }>;
@@ -211,6 +219,7 @@ export function rentMonthAtClose(input: RentMonthAtCloseInput): RentMonthFigures
     cycleMonth: dueDate.slice(0, 7),
     cycleDueDate: dueDate,
     now: new Date(closeAt - 1),
+    schedulePolicy: input.schedulePolicy,
     isBilled: input.isBilled,
     latePenaltyCharges: penalties.filter((charge) => time(charge.appliedAt) < closeAt),
     payments: input.payments

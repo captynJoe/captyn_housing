@@ -15,6 +15,7 @@ type ResidentVerificationStatus = "verified" | "pending_review" | "rejected";
 interface ResidentNotificationRecipient {
   userId: string;
   phoneNumber?: string;
+  phoneNumbers?: string[];
   buildingName?: string;
   verificationStatus?: ResidentVerificationStatus;
 }
@@ -301,48 +302,57 @@ export class NotificationDeliveryService {
         continue;
       }
 
-      try {
-        const message = buildSmsBody(notification, recipient.buildingName);
-        await this.options.smsNotificationService.send({
-          to: recipient.phoneNumber,
-          message,
-          tag: notification.dedupeKey
-        });
-        this.options.outboundMessageService?.record({
-          provider: this.options.smsNotificationService.getProvider?.() ?? "sms",
-          source: "system",
-          category,
-          status: "sent",
-          recipientKind: "room",
-          recipientUserId: recipient.userId,
-          recipientPhone: recipient.phoneNumber,
-          buildingId: notification.buildingId,
-          houseNumber: notification.houseNumber,
-          body: message,
-          tag: notification.dedupeKey
-        });
-      } catch (error) {
-        this.options.outboundMessageService?.record({
-          provider: this.options.smsNotificationService.getProvider?.() ?? "sms",
-          source: "system",
-          category,
-          status: "failed",
-          recipientKind: "room",
-          recipientUserId: recipient.userId,
-          recipientPhone: recipient.phoneNumber,
-          buildingId: notification.buildingId,
-          houseNumber: notification.houseNumber,
-          body: buildSmsBody(notification, recipient.buildingName),
-          tag: notification.dedupeKey,
-          error: error instanceof Error ? error.message : "SMS delivery failed."
-        });
-        console.error("Failed to deliver resident SMS notification", {
-          userId: recipient.userId,
-          buildingId: notification.buildingId,
-          houseNumber: notification.houseNumber,
-          dedupeKey: notification.dedupeKey,
-          error
-        });
+      const message = buildSmsBody(notification, recipient.buildingName);
+      const phoneNumbers = [...new Set([recipient.phoneNumber, ...(recipient.phoneNumbers ?? [])]
+        .map((phone) => String(phone ?? "").trim())
+        .filter(Boolean))].slice(0, 3);
+      for (const [index, phoneNumber] of phoneNumbers.entries()) {
+        const tag = notification.dedupeKey
+          ? `${notification.dedupeKey}-${index + 1}`
+          : undefined;
+        try {
+          await this.options.smsNotificationService.send({
+            to: phoneNumber,
+            message,
+            tag
+          });
+          this.options.outboundMessageService?.record({
+            provider: this.options.smsNotificationService.getProvider?.() ?? "sms",
+            source: "system",
+            category,
+            status: "sent",
+            recipientKind: "room",
+            recipientUserId: recipient.userId,
+            recipientPhone: phoneNumber,
+            buildingId: notification.buildingId,
+            houseNumber: notification.houseNumber,
+            body: message,
+            tag
+          });
+        } catch (error) {
+          this.options.outboundMessageService?.record({
+            provider: this.options.smsNotificationService.getProvider?.() ?? "sms",
+            source: "system",
+            category,
+            status: "failed",
+            recipientKind: "room",
+            recipientUserId: recipient.userId,
+            recipientPhone: phoneNumber,
+            buildingId: notification.buildingId,
+            houseNumber: notification.houseNumber,
+            body: message,
+            tag,
+            error: error instanceof Error ? error.message : "SMS delivery failed."
+          });
+          console.error("Failed to deliver resident SMS notification", {
+            userId: recipient.userId,
+            buildingId: notification.buildingId,
+            houseNumber: notification.houseNumber,
+            phoneNumber,
+            dedupeKey: notification.dedupeKey,
+            error
+          });
+        }
       }
     }
   }

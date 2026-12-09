@@ -214,6 +214,14 @@ export class SmsNotificationService {
           }`
         );
       }
+
+      const result = await response.json().catch(() => null);
+      const providerStatus = String(result?.status ?? "").trim().toLowerCase();
+      if (["error", "failed", "failure", "rejected"].includes(providerStatus)) {
+        throw new Error(
+          `TalkSasa rejected the SMS request${result?.message ? `: ${String(result.message).slice(0, 240)}` : ""}`
+        );
+      }
     } catch (error) {
       console.error("Failed to send housing SMS notification via TalkSasa", {
         to: recipient,

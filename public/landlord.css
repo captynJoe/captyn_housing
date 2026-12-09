@@ -842,6 +842,75 @@ body.landlord-simple-manager-role .landlord-side-panel .metrics-panel {
   font-weight: 800;
 }
 
+.message-automation-guide {
+  display: grid;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(15, 62, 87, 0.12);
+}
+
+.message-automation-guide h4 {
+  margin: 0;
+  color: #102331;
+}
+
+.message-automation-guide > .status-text,
+.message-automation-note {
+  margin: 0;
+}
+
+.message-automation-list {
+  display: grid;
+  gap: 8px;
+}
+
+.message-automation-item {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid rgba(15, 62, 87, 0.12);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.message-automation-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: #102331;
+}
+
+.message-automation-item p,
+.message-automation-item small {
+  margin: 0;
+  color: #526371;
+}
+
+.message-automation-item small {
+  font-size: 0.84rem;
+}
+
+.message-automation-state {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(92, 103, 113, 0.12);
+  color: #526371;
+  font-size: 0.75rem;
+  font-weight: 800;
+}
+
+.message-automation-state.is-active {
+  background: rgba(24, 110, 110, 0.14);
+  color: #174f4b;
+}
+
+.message-automation-note {
+  color: #526371;
+  font-size: 0.84rem;
+}
+
 .message-recipient-summary {
   margin: -4px 0 0;
   padding: 10px 12px;

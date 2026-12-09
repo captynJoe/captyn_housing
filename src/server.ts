@@ -9,7 +9,7 @@ import {
   type MoveOptions
 } from "./services/tenantMove.js";
 import { agentCheckShortfalls, buildReportHouses, type AgentMonthCheck } from "./services/performanceReport.js";
-import { withDueDay } from "./services/rentSchedule.js";
+import { rentSchedule, rentStage, withDueDay } from "./services/rentSchedule.js";
 import {
   awayUsage,
   fullMonthsAway,
@@ -711,6 +711,7 @@ interface LandlordUtilityRegistryRow {
   configuredMonthlyRentKsh: number;
   configuredPaymentDueDay?: number;
   configuredRentGraceDays: number;
+  buildingDefaultRentPaymentWindowDays: number;
   buildingDefaultMonthlyRentKsh?: number;
   buildingDefaultRentDueDay?: number;
   buildingDefaultRentGraceDays: number;
@@ -732,6 +733,7 @@ interface LandlordUtilityRegistryRow {
   currentMonthLatePenaltyKsh: number;
   totalLatePenaltyKsh: number;
   rentGraceDays: number;
+  rentPaymentWindowDays: number;
   lateRentPenaltyEnabled: boolean;
   lateRentPenaltyAmountKsh: number;
   rentArrearsKsh: number;
@@ -1530,6 +1532,19 @@ async function bootstrap() {
     UtilityFixedChargeDefaultRecord
   >();
   const rentLatePenaltyPoliciesByBuilding = new Map<string, RentLatePenaltyPolicy>();
+  const rentGraceOverridesByHouse = new Map<string, number>();
+  const rentPolicyKey = (buildingId: string, houseNumber: string) =>
+    `${normalizeBuildingId(buildingId)}:${normalizeHouseNumber(houseNumber)}`;
+  const rentSchedulePolicyFor = (buildingId: string, houseNumber: string) => {
+    const policy = rentLatePenaltyPoliciesByBuilding.get(normalizeBuildingId(buildingId));
+    return {
+      paymentWindowDays: policy?.paymentWindowDays ?? 5,
+      graceDays:
+        rentGraceOverridesByHouse.get(rentPolicyKey(buildingId, houseNumber)) ??
+        policy?.graceDays ??
+        5
+    };
+  };
   const monthlyCombinedUtilityChargesByMonth = new Map<
     string,
     MonthlyCombinedUtilityChargeRecord
@@ -3246,12 +3261,16 @@ async function bootstrap() {
   const automaticMessageRuleService = new AutomaticMessageRuleService();
   const rentLedgerService = new RentLedgerService();
   rentLedgerService.setLatePenaltyPolicyResolver(
-    (buildingId) =>
-      rentLatePenaltyPoliciesByBuilding.get(normalizeBuildingId(buildingId)) ?? {
+    (buildingId, houseNumber) => {
+      const policy = rentLatePenaltyPoliciesByBuilding.get(normalizeBuildingId(buildingId)) ?? {
         enabled: false,
         amountKsh: 0,
-        graceDays: 0
-      }
+        paymentWindowDays: 5,
+        graceDays: 5
+      };
+      const roomGraceDays = rentGraceOverridesByHouse.get(rentPolicyKey(buildingId, houseNumber));
+      return roomGraceDays == null ? policy : { ...policy, graceDays: roomGraceDays };
+    }
   );
   const utilityBillingService = new UtilityBillingService();
   const paymentAccessService = new PaymentAccessService();
@@ -3891,6 +3910,7 @@ async function bootstrap() {
       utilityRateDefaultsByBuilding.clear();
       utilityFixedChargeDefaultsByBuilding.clear();
       rentLatePenaltyPoliciesByBuilding.clear();
+      rentGraceOverridesByHouse.clear();
       return;
     }
 
@@ -3916,13 +3936,29 @@ async function bootstrap() {
     utilityRateDefaultsByBuilding.clear();
     utilityFixedChargeDefaultsByBuilding.clear();
     rentLatePenaltyPoliciesByBuilding.clear();
+    rentGraceOverridesByHouse.clear();
     for (const item of configs) {
       syncUtilityPricingDefaultsForBuilding(item);
       rentLatePenaltyPoliciesByBuilding.set(normalizeBuildingId(item.buildingId), {
         enabled: Boolean(item.lateRentPenaltyEnabled),
         amountKsh: Math.max(0, Math.round(Number(item.lateRentPenaltyAmountKsh ?? 0))),
+        paymentWindowDays: Math.min(31, Math.max(1, Math.round(Number(item.rentPaymentWindowDays ?? 5)))),
         graceDays: Math.max(0, Math.round(Number(item.rentGraceDays ?? 0)))
       });
+    }
+    if (repositoryContext.prisma) {
+      const roomRentDefaults = await repositoryContext.prisma.roomRentDefault.findMany({
+        where: { buildingId: { in: buildings.map((building) => building.id) }, active: true },
+        select: { buildingId: true, houseNumber: true, graceDays: true }
+      });
+      for (const item of roomRentDefaults) {
+        if (item.graceDays != null) {
+          rentGraceOverridesByHouse.set(
+            rentPolicyKey(item.buildingId, item.houseNumber),
+            Math.min(31, Math.max(0, Math.round(item.graceDays)))
+          );
+        }
+      }
     }
 
     utilityBillingService.setCombinedChargeBuildingIds(
@@ -5107,6 +5143,7 @@ async function bootstrap() {
             phone: true
           }
         },
+        agreement: { select: { messageRecipientPhones: true } },
         unit: {
           select: {
             houseNumber: true
@@ -5140,6 +5177,12 @@ async function bootstrap() {
     return {
       userId: tenancy.userId,
       phoneNumber: tenancy.user.phone,
+      phoneNumbers: [...new Set([
+        normalizeKenyaPhone(tenancy.user.phone ?? ""),
+        ...(Array.isArray(tenancy.agreement?.messageRecipientPhones)
+          ? tenancy.agreement.messageRecipientPhones.map((value) => normalizeKenyaPhone(String(value ?? "")))
+          : [])
+      ].filter(Boolean))].slice(0, 3),
       buildingName: building?.name,
       verificationStatus: toResidentVerificationStatus(tenantApplication?.status)
     };
@@ -5175,7 +5218,7 @@ async function bootstrap() {
   rentLedgerService.setLatePenaltyAppliedHandler(({ buildingId, houseNumber, charge }) => {
     userSupportService.enqueueSystemNotifications(buildingId, houseNumber, [{
       title: "Late Rent Fee Applied",
-      message: `A late rent fee of KSh ${charge.amountKsh.toLocaleString("en-US")} was added for ${charge.billingMonth}. ${charge.note ?? ""} Outstanding balance updated.`,
+      message: `A late rent fee of KSh ${charge.amountKsh.toLocaleString("en-US")} has been added to your ${charge.billingMonth} rent balance. Please review your updated balance in the housing portal.`,
       level: "warning",
       source: "rent",
       createdAt: charge.appliedAt,
@@ -5278,6 +5321,7 @@ async function bootstrap() {
         organizationLocation?: string;
         emergencyContactName?: string;
         emergencyContactPhone?: string;
+        messageRecipientPhones?: string[];
         monthlyRentKsh?: number;
         depositKsh?: number;
         depositPaidKsh?: number;
@@ -5344,6 +5388,7 @@ async function bootstrap() {
             organizationLocation: true,
             emergencyContactName: true,
             emergencyContactPhone: true,
+            messageRecipientPhones: true,
             monthlyRentKsh: true,
             depositKsh: true,
             depositPaidKsh: true,
@@ -5424,6 +5469,9 @@ async function bootstrap() {
           organizationLocation: agreement.organizationLocation ?? undefined,
           emergencyContactName: agreement.emergencyContactName ?? undefined,
           emergencyContactPhone: agreement.emergencyContactPhone ?? undefined,
+          messageRecipientPhones: Array.isArray(agreement.messageRecipientPhones)
+            ? agreement.messageRecipientPhones.map((value) => String(value ?? "")).slice(0, 2)
+            : [],
           monthlyRentKsh: agreement.monthlyRentKsh ?? undefined,
           depositKsh: agreement.depositKsh ?? undefined,
           depositPaidKsh: agreement.depositPaidKsh ?? undefined,
@@ -5497,7 +5545,8 @@ async function bootstrap() {
       rentLatePenaltyPoliciesByBuilding.get(normalizeBuildingId(buildingId)) ?? {
         enabled: false,
         amountKsh: 0,
-        graceDays: 0
+        paymentWindowDays: 5,
+        graceDays: 5
       };
 
     return normalizedHouses.map((houseNumber) => {
@@ -5531,6 +5580,10 @@ async function bootstrap() {
       const buildingDefaultRentGraceDays = Math.max(
         0,
         Number(buildingConfiguration?.rentGraceDays ?? rentLatePenaltyPolicy.graceDays ?? 0)
+      );
+      const buildingDefaultRentPaymentWindowDays = Math.min(
+        31,
+        Math.max(1, Number(buildingConfiguration?.rentPaymentWindowDays ?? rentLatePenaltyPolicy.paymentWindowDays ?? 5))
       );
       const legacyAgreementMonthlyRentKsh = normalizeOptionalNonNegativeInteger(
         agreement?.monthlyRentKsh
@@ -5677,6 +5730,7 @@ async function bootstrap() {
         houseNumber,
         residentName: resident?.residentName,
         residentPhone: resident?.residentPhone,
+        messageRecipientPhones: agreement?.messageRecipientPhones ?? [],
         residentUserId: resident?.residentUserId,
         portalAccessStatus: resident?.portalAccessStatus,
         verificationStatus,
@@ -5696,6 +5750,7 @@ async function bootstrap() {
         configuredMonthlyRentKsh,
         configuredPaymentDueDay,
         configuredRentGraceDays,
+        buildingDefaultRentPaymentWindowDays,
         buildingDefaultMonthlyRentKsh,
         buildingDefaultRentDueDay,
         buildingDefaultRentGraceDays,
@@ -5721,6 +5776,7 @@ async function bootstrap() {
         currentMonthLatePenaltyKsh: visibleCurrentMonthLatePenaltyKsh,
         totalLatePenaltyKsh: visibleTotalLatePenaltyKsh,
         rentGraceDays: visibleRentGraceDays,
+        rentPaymentWindowDays: billingVisible ? buildingDefaultRentPaymentWindowDays : 0,
         lateRentPenaltyEnabled: billingVisible && rentLatePenaltyPolicy.enabled,
         lateRentPenaltyAmountKsh: visibleLateRentPenaltyAmountKsh,
         rentArrearsKsh: visibleRentArrearsKsh,
@@ -5853,6 +5909,7 @@ async function bootstrap() {
             }
           : {}),
         buildingName: building.name,
+        rentPaymentWindowDays: Math.max(1, Number(config?.rentPaymentWindowDays ?? 5)),
         rentGraceDays: Math.max(0, Number(config?.rentGraceDays ?? 0)),
         lateRentPenaltyEnabled: Boolean(config?.lateRentPenaltyEnabled),
         lateRentPenaltyAmountKsh: Math.max(
@@ -6032,7 +6089,13 @@ async function bootstrap() {
 
   const mapAutomaticMessageRulesForClient = (
     record: AutomaticMessageRuleRecord,
-    buildingName?: string
+    buildingName?: string,
+    rentPolicy?: {
+      rentPaymentWindowDays: number;
+      rentGraceDays: number;
+      lateRentPenaltyEnabled: boolean;
+      lateRentPenaltyAmountKsh: number;
+    }
   ) => ({
     buildingId: record.buildingId,
     buildingName,
@@ -6042,6 +6105,10 @@ async function bootstrap() {
     overdueNoticesEnabled: record.overdueNoticesEnabled,
     lateFeeNoticesEnabled: record.lateFeeNoticesEnabled,
     meterReadingReceiptsEnabled: record.meterReadingReceiptsEnabled,
+    rentPaymentWindowDays: rentPolicy?.rentPaymentWindowDays ?? 5,
+    rentGraceDays: rentPolicy?.rentGraceDays ?? 5,
+    lateRentPenaltyEnabled: rentPolicy?.lateRentPenaltyEnabled ?? false,
+    lateRentPenaltyAmountKsh: rentPolicy?.lateRentPenaltyAmountKsh ?? 0,
     updatedAt: record.updatedAt
   });
 
@@ -6066,9 +6133,18 @@ async function bootstrap() {
     }
 
     const building = await store.getBuilding(normalizedBuildingId);
+    const rentConfiguration = buildingConfigurationService
+      ? await buildingConfigurationService.getForBuilding(normalizedBuildingId)
+      : null;
     return mapAutomaticMessageRulesForClient(
       automaticMessageRuleService.getForBuilding(normalizedBuildingId),
-      building?.name
+      building?.name,
+      {
+        rentPaymentWindowDays: Math.max(1, Number(rentConfiguration?.rentPaymentWindowDays ?? 5)),
+        rentGraceDays: Math.max(0, Number(rentConfiguration?.rentGraceDays ?? 5)),
+        lateRentPenaltyEnabled: Boolean(rentConfiguration?.lateRentPenaltyEnabled),
+        lateRentPenaltyAmountKsh: Math.max(0, Number(rentConfiguration?.lateRentPenaltyAmountKsh ?? 0))
+      }
     );
   };
 
@@ -6200,7 +6276,8 @@ async function bootstrap() {
           select: {
             houseNumber: true
           }
-        }
+        },
+        agreement: { select: { messageRecipientPhones: true } }
       },
       orderBy: {
         createdAt: "desc"
@@ -6212,17 +6289,20 @@ async function bootstrap() {
       return [];
     }
 
-    return [
-      {
+    const messagePhones = Array.isArray(tenancy.agreement?.messageRecipientPhones)
+      ? tenancy.agreement.messageRecipientPhones
+          .map((value) => normalizeKenyaPhone(String(value ?? "")))
+          .filter(Boolean)
+      : [];
+    return [...new Set([phone, ...messagePhones])].slice(0, 3).map((recipientPhone) => ({
         recipientKind,
         recipientUserId: tenancy.userId,
         recipientName: tenancy.user.fullName,
-        recipientPhone: phone,
+        recipientPhone,
         buildingId,
         buildingName: building?.name,
         houseNumber: normalizeHouseNumber(tenancy.unit.houseNumber)
-      }
-    ];
+      }));
   };
 
   const listBuildingMessageRecipients = async (
@@ -6256,7 +6336,8 @@ async function bootstrap() {
           select: {
             houseNumber: true
           }
-        }
+        },
+        agreement: { select: { messageRecipientPhones: true } }
       }
     });
 
@@ -6264,27 +6345,32 @@ async function bootstrap() {
     const recipients: MessageCenterRecipient[] = [];
     for (const row of rows) {
       const houseNumber = normalizeHouseNumber(row.unit.houseNumber);
-      const phone = normalizeKenyaPhone(row.user.phone ?? "");
-      const dedupeKey = `${row.userId}::${phone}`;
       if (
         row.user.status !== "active" ||
-        !visibleHouseNumbers.has(houseNumber) ||
-        !phone ||
-        seen.has(dedupeKey)
+        !visibleHouseNumbers.has(houseNumber)
       ) {
         continue;
       }
 
-      seen.add(dedupeKey);
-      recipients.push({
-        recipientKind: "building",
-        recipientUserId: row.userId,
-        recipientName: row.user.fullName,
-        recipientPhone: phone,
-        buildingId,
-        buildingName: building.name,
-        houseNumber
-      });
+      const phones = [
+        normalizeKenyaPhone(row.user.phone ?? ""),
+        ...(Array.isArray(row.agreement?.messageRecipientPhones)
+          ? row.agreement.messageRecipientPhones.map((value) => normalizeKenyaPhone(String(value ?? "")))
+          : [])
+      ].filter(Boolean).slice(0, 3);
+      for (const phone of new Set(phones)) {
+        if (seen.has(phone)) continue;
+        seen.add(phone);
+        recipients.push({
+          recipientKind: "building",
+          recipientUserId: row.userId,
+          recipientName: row.user.fullName,
+          recipientPhone: phone,
+          buildingId,
+          buildingName: building.name,
+          houseNumber
+        });
+      }
     }
 
     return recipients.sort((a, b) =>
@@ -7296,6 +7382,7 @@ async function bootstrap() {
           monthlyRentKsh: item.monthlyRentKsh,
           balanceKsh: billing.rent.billed ? item.monthlyRentKsh : 0,
           cycleMonth: month,
+          schedulePolicy: rentSchedulePolicyFor(item.buildingId, item.houseNumber),
           isBilled: () => billing.rent.billed
         });
       if (billing.rent.billed) {
@@ -7315,20 +7402,28 @@ async function bootstrap() {
   const buildResidentRentStatusDetails = (
     balanceKsh: number,
     dueDateValue: string,
+    paymentWindowDaysValue: number,
     graceDaysValue: number
   ) => {
-    const msPerDay = 24 * 60 * 60 * 1000;
-    const dueDate = new Date(dueDateValue);
-    const safeDueDate = Number.isNaN(dueDate.getTime()) ? new Date() : dueDate;
+    const now = new Date();
+    const safeDueDate = Number.isNaN(new Date(dueDateValue).getTime()) ? now.toISOString() : dueDateValue;
+    const paymentWindowDays = Math.min(31, Math.max(1, Math.round(Number(paymentWindowDaysValue) || 1)));
     const graceDays = Math.min(31, Math.max(0, Math.round(Number(graceDaysValue) || 0)));
-    const overdueStartsAtDate = new Date(safeDueDate);
-    overdueStartsAtDate.setUTCDate(overdueStartsAtDate.getUTCDate() + graceDays);
-    const daysToDue = Math.ceil((safeDueDate.getTime() - Date.now()) / msPerDay);
-    const daysToOverdue = Math.ceil((overdueStartsAtDate.getTime() - Date.now()) / msPerDay);
+    const schedule = rentSchedule(safeDueDate, { paymentWindowDays, graceDays });
+    const overdueStartsAtDate = schedule.payBy ?? now;
+    const daysToDue = Math.ceil((new Date(safeDueDate).getTime() - now.getTime()) / 86400000);
+    const daysToOverdue = Math.ceil((overdueStartsAtDate.getTime() - now.getTime()) / 86400000);
     const normalizedBalance = Math.max(0, Math.round(Number(balanceKsh) || 0));
 
     return {
-      status: normalizedBalance <= 0 ? "clear" : daysToDue < 0 ? "overdue" : "due_soon",
+      status:
+        normalizedBalance <= 0
+          ? "clear"
+          : rentStage(safeDueDate, now, { paymentWindowDays, graceDays }) === "overdue" ||
+              rentStage(safeDueDate, now, { paymentWindowDays, graceDays }) === "late"
+            ? "overdue"
+            : "due_soon",
+      paymentWindowDays,
       graceDays,
       overdueStartsAt: overdueStartsAtDate.toISOString(),
       daysToDue,
@@ -7366,6 +7461,10 @@ async function bootstrap() {
       0,
       Math.round(Number(registryRow?.configuredRentGraceDays ?? ledgerRentDue?.graceDays ?? 0))
     );
+    const configuredPaymentWindowDays = Math.min(
+      31,
+      Math.max(1, Math.round(Number(registryRow?.buildingDefaultRentPaymentWindowDays ?? 5)))
+    );
     const rentSetup = {
       source: registryRow?.rentSetupSource ?? (ledgerRentDue ? "ledger" : "unset"),
       monthlyRentKsh: configuredMonthlyRentKsh,
@@ -7375,6 +7474,8 @@ async function bootstrap() {
       buildingDefaultMonthlyRentKsh: registryRow?.buildingDefaultMonthlyRentKsh ?? null,
       buildingDefaultRentDueDay: registryRow?.buildingDefaultRentDueDay ?? null,
       buildingDefaultRentGraceDays: registryRow?.buildingDefaultRentGraceDays ?? 0,
+      buildingDefaultRentPaymentWindowDays:
+        registryRow?.buildingDefaultRentPaymentWindowDays ?? 5,
       roomDefaultMonthlyRentKsh: registryRow?.roomDefaultMonthlyRentKsh ?? null,
       roomDefaultRentDueDay: registryRow?.roomDefaultRentDueDay ?? null,
       roomDefaultGraceDays: registryRow?.roomDefaultGraceDays ?? null,
@@ -7426,6 +7527,7 @@ async function bootstrap() {
     const statusDetails = buildResidentRentStatusDetails(
       balanceKsh,
       dueDate,
+      configuredPaymentWindowDays,
       configuredGraceDays
     );
     const safeDueDate = new Date(dueDate);
@@ -11584,11 +11686,14 @@ async function bootstrap() {
           meterReadingReceiptsEnabled: parsed.meterReadingReceiptsEnabled
         }
       );
-      const building = await store.getBuilding(parsed.buildingId);
+      const automaticRules = await getAutomaticMessageRulesForContext(
+        context,
+        parsed.buildingId
+      );
 
       return res.json({
         data: {
-          automaticRules: mapAutomaticMessageRulesForClient(updated, building?.name)
+          automaticRules: automaticRules ?? mapAutomaticMessageRulesForClient(updated)
         },
         role: context.role
       });
@@ -11685,32 +11790,38 @@ async function bootstrap() {
       if (draft.recipientUserId && recipient.recipientUserId !== draft.recipientUserId) {
         return res.status(409).json({ error: "The resident in this house has changed since this draft was created. Review the recipient before sending." });
       }
-      const tag = `manual-draft-${draft.id}-${randomUUID()}`;
       const actor = actorFromLandlordContext(context);
-      try {
-        await smsNotificationService.send({ to: recipient.recipientPhone, message: messageBody, tag });
-        outboundMessageService.record({
-          provider: smsNotificationService.getProvider(), source: "manual", category: draft.category,
-          status: "sent", recipientKind: "room", recipientUserId: recipient.recipientUserId,
-          recipientName: recipient.recipientName, recipientPhone: recipient.recipientPhone,
-          buildingId: draft.buildingId, buildingName: recipient.buildingName ?? draft.buildingName,
-          houseNumber: draft.houseNumber, title, body: messageBody, tag, actor
-        });
-        messageDraftService.remove(draft.id);
-        await appStateService?.queueSetJson(MESSAGE_DRAFTS_STATE_KEY, messageDraftService.exportState());
-      } catch (error) {
-        outboundMessageService.record({
-          provider: smsNotificationService.getProvider(), source: "manual", category: draft.category,
-          status: "failed", recipientKind: "room", recipientUserId: recipient.recipientUserId,
-          recipientName: recipient.recipientName, recipientPhone: recipient.recipientPhone,
-          buildingId: draft.buildingId, buildingName: recipient.buildingName ?? draft.buildingName,
-          houseNumber: draft.houseNumber, title, body: messageBody, tag, actor,
-          error: error instanceof Error ? error.message : "SMS delivery failed."
-        });
+      let failedCount = 0;
+      for (const [index, target] of recipients.entries()) {
+        const tag = `manual-draft-${draft.id}-${index + 1}`;
+        try {
+          await smsNotificationService.send({ to: target.recipientPhone, message: messageBody, tag });
+          outboundMessageService.record({
+            provider: smsNotificationService.getProvider(), source: "manual", category: draft.category,
+            status: "sent", recipientKind: "room", recipientUserId: target.recipientUserId,
+            recipientName: target.recipientName, recipientPhone: target.recipientPhone,
+            buildingId: draft.buildingId, buildingName: target.buildingName ?? draft.buildingName,
+            houseNumber: draft.houseNumber, title, body: messageBody, tag, actor
+          });
+        } catch (error) {
+          failedCount += 1;
+          outboundMessageService.record({
+            provider: smsNotificationService.getProvider(), source: "manual", category: draft.category,
+            status: "failed", recipientKind: "room", recipientUserId: target.recipientUserId,
+            recipientName: target.recipientName, recipientPhone: target.recipientPhone,
+            buildingId: draft.buildingId, buildingName: target.buildingName ?? draft.buildingName,
+            houseNumber: draft.houseNumber, title, body: messageBody, tag, actor,
+            error: error instanceof Error ? error.message : "SMS delivery failed."
+          });
+        }
+      }
+      if (failedCount > 0) {
         return res.status(502).json({ error: "SMS failed. The draft remains saved so you can edit or retry it." });
       }
+      messageDraftService.remove(draft.id);
+      await appStateService?.queueSetJson(MESSAGE_DRAFTS_STATE_KEY, messageDraftService.exportState());
       const messageCenter = await buildMessageCenterPayload(context, { limit: 100 });
-      return res.json({ data: { sentCount: 1, failedCount: 0, messageCenter }, role: context.role });
+      return res.json({ data: { sentCount: recipients.length, failedCount: 0, messageCenter }, role: context.role });
     } catch (error) {
       return next(error);
     }
@@ -12497,6 +12608,7 @@ async function bootstrap() {
             includedElectricityUnits: parsed.includedElectricityUnits,
             utilityBalanceVisibleDays: parsed.utilityBalanceVisibleDays,
             rentGraceDays: parsed.rentGraceDays,
+            rentPaymentWindowDays: parsed.rentPaymentWindowDays,
             lateRentPenaltyEnabled: parsed.lateRentPenaltyEnabled,
             lateRentPenaltyAmountKsh: parsed.lateRentPenaltyAmountKsh,
             allowManualRentPosting: parsed.allowManualRentPosting,
@@ -13052,6 +13164,7 @@ async function bootstrap() {
 
         const parsed = landlordPaymentAccessUpdateSchema.parse(req.body ?? {});
         const hasLatePenaltyPolicyChange =
+          typeof parsed.rentPaymentWindowDays === "number" ||
           typeof parsed.rentGraceDays === "number" ||
           typeof parsed.lateRentPenaltyEnabled === "boolean" ||
           typeof parsed.lateRentPenaltyAmountKsh === "number";
@@ -13069,6 +13182,7 @@ async function bootstrap() {
               rentEnabled: parsed.rentEnabled,
               waterEnabled: parsed.waterEnabled,
               electricityEnabled: parsed.electricityEnabled,
+              rentPaymentWindowDays: parsed.rentPaymentWindowDays,
               rentGraceDays: parsed.rentGraceDays,
               lateRentPenaltyEnabled: parsed.lateRentPenaltyEnabled,
               lateRentPenaltyAmountKsh: parsed.lateRentPenaltyAmountKsh,
@@ -13102,6 +13216,7 @@ async function bootstrap() {
           data: {
             ...data,
             buildingName: building.name,
+            rentPaymentWindowDays: Math.max(1, Number(configuration?.rentPaymentWindowDays ?? 5)),
             rentGraceDays: Math.max(0, Number(configuration?.rentGraceDays ?? 0)),
             lateRentPenaltyEnabled: Boolean(configuration?.lateRentPenaltyEnabled),
             lateRentPenaltyAmountKsh: Math.max(
@@ -14853,6 +14968,240 @@ async function bootstrap() {
     });
   };
 
+  const mapHouseMoveOutNotice = (notice: {
+    id: string;
+    buildingId: string;
+    houseNumber: string;
+    tenancyId: string;
+    residentUserId: string;
+    residentName: string;
+    title: string;
+    body: string;
+    moveOutDate: Date | null;
+    issuedByRole: string;
+    issuedByName: string;
+    issuedAt: Date;
+    acknowledgedAt: Date | null;
+    acknowledgedByUserId: string | null;
+    acknowledgmentNote: string | null;
+    smsSentCount: number;
+    smsFailedCount: number;
+  }) => ({
+    id: notice.id,
+    buildingId: notice.buildingId,
+    houseNumber: notice.houseNumber,
+    tenancyId: notice.tenancyId,
+    residentUserId: notice.residentUserId,
+    residentName: notice.residentName,
+    title: notice.title,
+    body: notice.body,
+    moveOutDate: notice.moveOutDate?.toISOString().slice(0, 10),
+    issuedByRole: notice.issuedByRole,
+    issuedByName: notice.issuedByName,
+    issuedAt: notice.issuedAt.toISOString(),
+    status: notice.acknowledgedAt ? "acknowledged" : "awaiting_acknowledgment",
+    acknowledgedAt: notice.acknowledgedAt?.toISOString(),
+    acknowledgedByUserId: notice.acknowledgedByUserId ?? undefined,
+    acknowledgmentNote: notice.acknowledgmentNote ?? undefined,
+    smsSentCount: notice.smsSentCount,
+    smsFailedCount: notice.smsFailedCount
+  });
+
+  app.get("/api/user/move-out-notices", async (req, res, next) => {
+    try {
+      const session = await getResidentSession(req, res);
+      if (!session) return;
+      if (!repositoryContext.prisma) return res.status(503).json({ error: "Notices are unavailable." });
+      const notices = await repositoryContext.prisma.houseMoveOutNotice.findMany({
+        where: {
+          buildingId: normalizeBuildingId(session.buildingId),
+          houseNumber: normalizeHouseNumber(session.houseNumber),
+          residentUserId: session.userId
+        },
+        orderBy: { issuedAt: "desc" },
+        take: 20
+      });
+      return res.json({ data: notices.map(mapHouseMoveOutNotice) });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.post("/api/user/move-out-notices/:id/acknowledge", async (req, res, next) => {
+    try {
+      const session = await getResidentSession(req, res);
+      if (!session) return;
+      if (!repositoryContext.prisma) return res.status(503).json({ error: "Notices are unavailable." });
+      const id = String(req.params.id ?? "").trim();
+      const notice = await repositoryContext.prisma.houseMoveOutNotice.findFirst({
+        where: {
+          id,
+          buildingId: normalizeBuildingId(session.buildingId),
+          houseNumber: normalizeHouseNumber(session.houseNumber),
+          residentUserId: session.userId
+        }
+      });
+      if (!notice) return res.status(404).json({ error: "Move-out notice not found." });
+      if (notice.acknowledgedAt) return res.status(409).json({ error: "Receipt has already been acknowledged." });
+      const acknowledgedAt = new Date();
+      const acknowledgmentNote = String(req.body?.note ?? "").trim().slice(0, 500) || null;
+      const updated = await repositoryContext.prisma.houseMoveOutNotice.updateMany({
+        where: { id: notice.id, residentUserId: session.userId, acknowledgedAt: null },
+        data: {
+          acknowledgedAt,
+          acknowledgedByUserId: session.userId,
+          acknowledgmentNote
+        }
+      });
+      if (updated.count !== 1) return res.status(409).json({ error: "Receipt has already been acknowledged." });
+      const saved = await repositoryContext.prisma.houseMoveOutNotice.findUnique({ where: { id: notice.id } });
+      if (!saved) return res.status(404).json({ error: "Move-out notice not found." });
+      await recordRoomAccountAuditEvent({
+        buildingId: notice.buildingId,
+        houseNumber: notice.houseNumber,
+        tenancyId: notice.tenancyId,
+        action: "move_out.notice.receipt_acknowledged",
+        summary: `Resident acknowledged receipt of management notice: ${notice.title}.`,
+        actor: { userId: session.userId, role: "tenant", name: notice.residentName },
+        metadata: { noticeId: notice.id, acknowledgedAt: acknowledgedAt.toISOString() }
+      });
+      return res.json({ data: mapHouseMoveOutNotice(saved) });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.get("/api/landlord/buildings/:buildingId/houses/:houseNumber/move-out-notices", async (req, res, next) => {
+    try {
+      const context = await resolveLandlordAccessContext(req, res);
+      if (!context) return;
+      if (!repositoryContext.prisma) return res.status(503).json({ error: "Notices require the database." });
+      const buildingId = String(req.params.buildingId ?? "").trim();
+      const building = await store.getBuilding(buildingId);
+      if (!building) return res.status(404).json({ error: "Building not found." });
+      if (!(await canManageBuildingFromLandlordContext(context, building.id))) {
+        return res.status(403).json({ error: "Building access denied." });
+      }
+      const houseNumber = normalizeHouseNumber(houseNumberQuerySchema.parse({ houseNumber: req.params.houseNumber }).houseNumber);
+      const notices = await repositoryContext.prisma.houseMoveOutNotice.findMany({
+        where: { buildingId: building.id, houseNumber },
+        orderBy: { issuedAt: "desc" },
+        take: 20
+      });
+      return res.json({ data: notices.map(mapHouseMoveOutNotice), role: context.role });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.post("/api/landlord/buildings/:buildingId/houses/:houseNumber/move-out-notices", async (req, res, next) => {
+    try {
+      const context = await resolveLandlordAccessContext(req, res);
+      if (!context) return;
+      if (context.role === "caretaker") return res.status(403).json({ error: "Caretaker accounts cannot issue formal move-out notices." });
+      if (!repositoryContext.prisma) return res.status(503).json({ error: "Notices require the database." });
+      if (!smsNotificationService.isEnabled()) return res.status(503).json({ error: "SMS is not set up yet." });
+      const buildingId = String(req.params.buildingId ?? "").trim();
+      const building = await store.getBuilding(buildingId);
+      if (!building) return res.status(404).json({ error: "Building not found." });
+      if (!(await canManageBuildingFromLandlordContext(context, building.id))) {
+        return res.status(403).json({ error: "Building access denied." });
+      }
+      const houseNumber = normalizeHouseNumber(houseNumberQuerySchema.parse({ houseNumber: req.params.houseNumber }).houseNumber);
+      const title = String(req.body?.title ?? "").trim().slice(0, 120);
+      const body = String(req.body?.body ?? "").trim();
+      const moveOutDateText = String(req.body?.moveOutDate ?? "").trim();
+      if (!title) return res.status(400).json({ error: "Enter a notice title." });
+      if (!body || body.length > 4000) return res.status(400).json({ error: "Enter notice details up to 4,000 characters." });
+      if (moveOutDateText && !isValidDate(moveOutDateText)) return res.status(400).json({ error: "Choose a valid move-out date." });
+      const tenancy = await repositoryContext.prisma.tenancy.findFirst({
+        where: {
+          buildingId: building.id,
+          active: true,
+          unit: { houseNumber, isActive: true }
+        },
+        select: {
+          id: true,
+          userId: true,
+          user: { select: { fullName: true, status: true } }
+        },
+        orderBy: { createdAt: "desc" }
+      });
+      if (!tenancy || tenancy.user.status !== "active") return res.status(404).json({ error: "No active resident was found in this house." });
+      const recipients = await listRoomMessageRecipients(building.id, houseNumber);
+      if (!recipients.length) return res.status(404).json({ error: "No active resident phone number was found for this house." });
+      const actor = actorFromLandlordContext(context);
+      const notice = await repositoryContext.prisma.houseMoveOutNotice.create({
+        data: {
+          buildingId: building.id,
+          houseNumber,
+          tenancyId: tenancy.id,
+          residentUserId: tenancy.userId,
+          residentName: tenancy.user.fullName,
+          title,
+          body,
+          moveOutDate: moveOutDateText ? new Date(`${moveOutDateText}T00:00:00.000Z`) : null,
+          issuedByUserId: actor.userId ?? null,
+          issuedByRole: actor.role || context.role,
+          issuedByName: actor.name || "Management"
+        }
+      });
+      const smsBody = `Move-out notice for House ${houseNumber} from management. Review and acknowledge: https://housing.captyn.shop/resident`;
+      let smsSentCount = 0;
+      let smsFailedCount = 0;
+      for (const [index, recipient] of recipients.entries()) {
+        const tag = `move-out-notice-${notice.id}-${index + 1}`;
+        try {
+          await smsNotificationService.send({ to: recipient.recipientPhone, message: smsBody, tag });
+          smsSentCount += 1;
+          outboundMessageService.record({
+            provider: smsNotificationService.getProvider(), source: "manual", category: "general",
+            status: "sent", recipientKind: "room", recipientUserId: tenancy.userId,
+            recipientName: tenancy.user.fullName, recipientPhone: recipient.recipientPhone,
+            buildingId: building.id, buildingName: building.name, houseNumber,
+            body: smsBody, tag, actor
+          });
+        } catch (error) {
+          smsFailedCount += 1;
+          outboundMessageService.record({
+            provider: smsNotificationService.getProvider(), source: "manual", category: "general",
+            status: "failed", recipientKind: "room", recipientUserId: tenancy.userId,
+            recipientName: tenancy.user.fullName, recipientPhone: recipient.recipientPhone,
+            buildingId: building.id, buildingName: building.name, houseNumber,
+            body: smsBody, tag, actor,
+            error: error instanceof Error ? error.message : "SMS delivery failed."
+          });
+        }
+      }
+      const updated = await repositoryContext.prisma.houseMoveOutNotice.update({
+        where: { id: notice.id },
+        data: { smsSentCount, smsFailedCount }
+      });
+      await recordRoomAccountAuditEvent({
+        buildingId: building.id,
+        houseNumber,
+        tenancyId: tenancy.id,
+        action: "move_out.notice.issued",
+        summary: `Management issued move-out notice: ${title}. SMS sent to ${smsSentCount} recipient${smsSentCount === 1 ? "" : "s"}.`,
+        actor,
+        metadata: {
+          noticeId: notice.id,
+          moveOutDate: moveOutDateText || null,
+          smsSentCount,
+          smsFailedCount
+        }
+      });
+      return res.status(201).json({
+        data: mapHouseMoveOutNotice(updated),
+        message: smsFailedCount > 0
+          ? `Notice saved. SMS reached ${smsSentCount} of ${recipients.length} recipients; ${smsFailedCount} failed.`
+          : `Notice issued and SMS sent to ${smsSentCount} recipient${smsSentCount === 1 ? "" : "s"}.`
+      });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
   app.get("/api/user/absence-notices", async (req, res, next) => {
     try {
       const session = await getResidentSession(req, res);
@@ -15091,7 +15440,7 @@ async function bootstrap() {
         "Notice confirmed",
         notice.kind === "away"
           ? `Your time away is confirmed. Rent is still due each month${notice.pauseFrom ? `; utilities pause for the whole months you're away` : ""}. Tap "I'm back" with a meter photo when you return.`
-          : `Your move-out on ${formatAbsenceDay(notice.leaveDate)} is confirmed.`
+          : `Your move-out notice is confirmed. We're checking your deposit payment and will review the final account. If the deposit is confirmed, any refund due will be ready one month from the date of this notice.`
       );
       return res.json({ data: notice });
     } catch (error) {
@@ -17842,6 +18191,8 @@ async function bootstrap() {
                 monthlyRentKsh: existing.monthlyRentKsh,
                 balanceKsh: existing.balanceKsh,
                 cycleMonth: existing.currentBillingMonth,
+                cycleDueDate: existing.dueDate,
+                schedulePolicy: rentSchedulePolicyFor(building.id, houseNumber),
                 isBilled: isRentBilledFor,
                 latePenaltyCharges: existing.latePenaltyCharges
               })
@@ -18732,6 +19083,7 @@ async function bootstrap() {
           balanceKsh: rent.balanceKsh,
           creditKsh: rent.creditKsh,
           cycleDueDate: rent.dueDate,
+          schedulePolicy: rentSchedulePolicyFor(buildingIdForHouse, houseNumber),
           isBilled: (billingMonth) => !isRoomBillingHeld({ buildingId: buildingIdForHouse, houseNumber, kind: "rent", billingMonth }),
           latePenaltyCharges: rent.latePenaltyCharges,
           payments: rent.payments,
@@ -19627,18 +19979,30 @@ async function bootstrap() {
         const result = await userAccountService.updateActiveTenantPhone({
           buildingId: building.id,
           houseNumber,
-          phoneNumber: parsed.phoneNumber
+          phoneNumber: parsed.phoneNumber,
+          additionalPhoneNumbers: parsed.additionalPhoneNumbers
         });
         await recordRoomAccountAuditEvent({
           buildingId: building.id,
           houseNumber,
           tenancyId: result.tenancyId,
           action: "resident_phone_updated",
-          summary: "Resident phone number updated by management. Resident sessions and pending verification codes were cleared.",
+          summary: result.phoneChanged
+            ? "Resident phone number and message recipients updated by management. Resident sessions and pending verification codes were cleared."
+            : "Resident message recipients updated by management.",
           actor: { userId: context.userId, role: context.role, name: context.userSession?.fullName },
-          metadata: { phoneChanged: true }
+          metadata: {
+            phoneChanged: result.phoneChanged,
+            messageRecipientCount: Math.min(3, 1 + result.messageRecipientPhones.length)
+          }
         });
-        return res.json({ data: { phoneNumber: result.phoneNumber }, role: context.role });
+        return res.json({
+          data: {
+            phoneNumber: result.phoneNumber,
+            messageRecipientPhones: result.messageRecipientPhones
+          },
+          role: context.role
+        });
       } catch (error) {
         if (error instanceof Error && error.message === "PHONE_ALREADY_EXISTS") {
           return res.status(409).json({ error: "That phone number is already assigned to another account." });
@@ -24152,6 +24516,8 @@ async function bootstrap() {
       monthlyRentKsh: rent.monthlyRentKsh,
       balanceKsh: rent.balanceKsh,
       cycleMonth: rent.currentBillingMonth,
+      cycleDueDate: rent.dueDate,
+      schedulePolicy: rentSchedulePolicyFor(buildingId, houseNumber),
       isBilled: (billingMonth) => !isRoomBillingHeld({ buildingId, houseNumber, kind: "rent", billingMonth }),
       latePenaltyCharges: rent.latePenaltyCharges
     });

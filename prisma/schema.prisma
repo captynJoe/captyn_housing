@@ -104,6 +104,7 @@ model Building {
   roomBillingHolds           RoomBillingHold[]
   roomRentDefaults           RoomRentDefault[]
   residentMoveOutSettlements ResidentMoveOutSettlement[]
+  houseMoveOutNotices        HouseMoveOutNotice[]
   householdMemberRegistries  HouseholdMemberRegistry[]
   createdAt                  DateTime                    @default(now())
   updatedAt                  DateTime                    @updatedAt
@@ -418,6 +419,32 @@ model ResidentMoveOutSettlement {
   @@index([action, createdAt])
 }
 
+model HouseMoveOutNotice {
+  id                    String   @id @default(uuid())
+  buildingId            String
+  houseNumber           String
+  tenancyId             String
+  residentUserId        String
+  residentName          String
+  title                 String
+  body                  String   @db.Text
+  moveOutDate           DateTime? @db.Date
+  issuedByUserId        String?
+  issuedByRole          String
+  issuedByName          String
+  issuedAt              DateTime @default(now())
+  acknowledgedAt        DateTime?
+  acknowledgedByUserId  String?
+  acknowledgmentNote    String?
+  smsSentCount          Int      @default(0)
+  smsFailedCount        Int      @default(0)
+  building              Building @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+
+  @@index([buildingId, houseNumber, issuedAt])
+  @@index([residentUserId, issuedAt])
+  @@index([tenancyId, issuedAt])
+}
+
 model TenantAgreement {
   id                        String                  @id @default(uuid())
   tenancyId                 String                  @unique
@@ -436,6 +463,7 @@ model TenantAgreement {
   sponsorPhone              String?
   emergencyContactName      String?
   emergencyContactPhone     String?
+  messageRecipientPhones    Json                    @default("[]")
   leaseStartDate            DateTime?
   leaseEndDate              DateTime?
   monthlyRentKsh            Int?
@@ -534,7 +562,8 @@ model BuildingConfiguration {
   includedWaterUnits               Float?
   includedElectricityUnits         Float?
   utilityBalanceVisibleDays        Int                @default(7)
-  rentGraceDays                    Int                @default(0)
+  rentPaymentWindowDays            Int                @default(5)
+  rentGraceDays                    Int                @default(5)
   lateRentPenaltyEnabled           Boolean            @default(false)
   lateRentPenaltyAmountKsh         Int                @default(0)
   allowManualRentPosting           Boolean            @default(true)

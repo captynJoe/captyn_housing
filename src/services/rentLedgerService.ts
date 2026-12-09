@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { rentMonthFigures, type RentBalanceSet } from "./rentMonth.js";
 import {
-  RENT_GRACE_UNTIL_DAY,
-  RENT_PAY_WITHIN_DAYS,
+  DEFAULT_RENT_SCHEDULE_POLICY,
   rentSchedule,
-  rentStage
+  rentStage,
+  type RentSchedulePolicy
 } from "./rentSchedule.js";
 import type {
   RentMpesaCallbackInput,
@@ -65,13 +65,16 @@ export interface RentPaymentEvent {
 interface ReminderState {
   d3CycleKey?: string;
   d1CycleKey?: string;
+  dueCycleKey?: string;
   overdueWeekKey?: string;
   overdueDateKey?: string;
+  lateFeeWarningCycleKey?: string;
 }
 
 export interface RentLatePenaltyPolicy {
   enabled: boolean;
   amountKsh: number;
+  paymentWindowDays: number;
   graceDays: number;
 }
 
@@ -193,7 +196,8 @@ export interface RentBillingHoldCheck {
 
 type RentBillingHoldPredicate = (input: RentBillingHoldCheck) => boolean;
 type RentLatePenaltyPolicyResolver = (
-  buildingId: string
+  buildingId: string,
+  houseNumber: string
 ) => RentLatePenaltyPolicy | null | undefined;
 
 export interface UnrecordRentPaymentResult {
@@ -394,7 +398,23 @@ function normalizeLatePenaltyPolicy(
   return {
     enabled: Boolean(policy?.enabled),
     amountKsh: Math.max(0, Math.round(Number(policy?.amountKsh ?? 0))),
-    graceDays: Math.max(0, Math.round(Number(policy?.graceDays ?? 0)))
+    paymentWindowDays: Math.min(
+      31,
+      Math.max(
+        1,
+        Math.round(
+          Number(policy?.paymentWindowDays ?? DEFAULT_RENT_SCHEDULE_POLICY.paymentWindowDays)
+        )
+      )
+    ),
+    graceDays: Math.min(31, Math.max(0, Math.round(Number(policy?.graceDays ?? 0))))
+  };
+}
+
+function schedulePolicy(policy: RentLatePenaltyPolicy): RentSchedulePolicy {
+  return {
+    paymentWindowDays: policy.paymentWindowDays,
+    graceDays: policy.graceDays
   };
 }
 
@@ -1271,17 +1291,10 @@ export class RentLedgerService {
     const now = new Date();
     const daysToDue = dayDiff(now, toUtcDate(record.dueDate));
     const dueCycleKey = isoDateKey(record.dueDate);
-    const schedule = rentSchedule(record.dueDate);
-    const graceDays = Math.max(0, RENT_GRACE_UNTIL_DAY - RENT_PAY_WITHIN_DAYS);
-    const graceEndsLabel = schedule.graceEnds?.toLocaleDateString("en-GB", {
-      day: "numeric",
-      month: "short",
-      year: "numeric",
-      timeZone: "Africa/Nairobi"
-    }) ?? "";
-    const graceEndsCopy = graceEndsLabel
-      ? `The ${graceDays}-day grace period ends ${graceEndsLabel}.`
-      : "A 5-day grace period follows the rent due window.";
+    const penaltyPolicy = normalizeLatePenaltyPolicy(
+      this.latePenaltyPolicyResolver?.(record.buildingId, record.houseNumber)
+    );
+    const schedule = rentSchedule(record.dueDate, schedulePolicy(penaltyPolicy));
     const createdAt = now.toISOString();
     const todayDate = new Date(`${isoDateKey(createdAt)}T00:00:00.000Z`);
     const weekStart = new Date(todayDate);
@@ -1289,48 +1302,97 @@ export class RentLedgerService {
     const overdueWeekKey = isoDateKey(weekStart.toISOString());
     const reminders: RentReminderNotification[] = [];
     const dedupeBase = `${record.buildingId}-${record.houseNumber}`;
+    const currentBillingMonth = billingMonthFromDateTime(record.dueDate);
+    const isHeld = this.billingHoldPredicate?.({
+      buildingId: record.buildingId,
+      houseNumber: record.houseNumber,
+      billingMonth: currentBillingMonth,
+      dueDate: record.dueDate
+    }) ?? false;
 
-    if (daysToDue === 3 && record.reminderState.d3CycleKey !== dueCycleKey) {
+    if (!isHeld && daysToDue === 3 && record.reminderState.d3CycleKey !== dueCycleKey) {
       record.reminderState.d3CycleKey = dueCycleKey;
       reminders.push({
         buildingId: record.buildingId,
         houseNumber: record.houseNumber,
         title: "Rent Reminder (D-3)",
-        message: `Rent balance KSh ${record.balanceKsh.toLocaleString("en-US")} is due in 3 days. ${graceEndsCopy}`,
+        message: `Rent balance KSh ${record.balanceKsh.toLocaleString("en-US")} is due in 3 days.`,
         level: "info",
         createdAt,
         dedupeKey: `rent-reminder-d3-${dedupeBase}-${dueCycleKey}`
       });
     }
 
-    if (daysToDue === 1 && record.reminderState.d1CycleKey !== dueCycleKey) {
+    if (!isHeld && daysToDue === 1 && record.reminderState.d1CycleKey !== dueCycleKey) {
       record.reminderState.d1CycleKey = dueCycleKey;
       reminders.push({
         buildingId: record.buildingId,
         houseNumber: record.houseNumber,
         title: "Rent Reminder (D-1)",
-        message: `Rent balance KSh ${record.balanceKsh.toLocaleString("en-US")} is due tomorrow. ${graceEndsCopy}`,
+        message: `Rent balance KSh ${record.balanceKsh.toLocaleString("en-US")} is due tomorrow.`,
         level: "warning",
         createdAt,
         dedupeKey: `rent-reminder-d1-${dedupeBase}-${dueCycleKey}`
       });
     }
 
-    // Overdue only after the end of day 5 (see rentSchedule.ts).
-    const stage = rentStage(record.dueDate, now);
+    if (!isHeld && daysToDue === 0 && record.reminderState.dueCycleKey !== dueCycleKey) {
+      record.reminderState.dueCycleKey = dueCycleKey;
+      reminders.push({
+        buildingId: record.buildingId,
+        houseNumber: record.houseNumber,
+        title: "Rent Due Today",
+        message: `Rent balance KSh ${record.balanceKsh.toLocaleString("en-US")} is due today. Please pay today. If already paid, please disregard.`,
+        level: "warning",
+        createdAt,
+        dedupeKey: `rent-reminder-due-${dedupeBase}-${dueCycleKey}`
+      });
+    }
+
+    const penaltyAlreadyApplied = (record.latePenaltyCharges ?? []).some(
+      (charge) => charge.billingMonth === currentBillingMonth
+    );
+    const penaltyStartsAt = schedule.graceEnds ?? new Date(record.dueDate);
+    const daysToPenalty = dayDiff(now, penaltyStartsAt);
+    if (
+      penaltyPolicy.enabled &&
+      penaltyPolicy.amountKsh > 0 &&
+      record.balanceKsh > 0 &&
+      !penaltyAlreadyApplied &&
+      !isHeld &&
+      daysToPenalty === 1 &&
+      record.reminderState.lateFeeWarningCycleKey !== currentBillingMonth
+    ) {
+      record.reminderState.lateFeeWarningCycleKey = currentBillingMonth;
+      const penaltyDateLabel = penaltyStartsAt.toLocaleDateString("en-GB", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+        timeZone: "Africa/Nairobi"
+      });
+      reminders.push({
+        buildingId: record.buildingId,
+        houseNumber: record.houseNumber,
+        title: "Possible Late Rent Fee",
+        message: `If rent remains unpaid, a late fee of KSh ${penaltyPolicy.amountKsh.toLocaleString("en-US")} may be added from ${penaltyDateLabel}.`,
+        level: "warning",
+        createdAt,
+        dedupeKey: `rent-late-fee-warning-${record.buildingId}-${record.houseNumber}-${currentBillingMonth}`
+      });
+    }
+
+    // The building policy decides when unpaid rent becomes overdue.
+    const stage = rentStage(record.dueDate, now, schedulePolicy(penaltyPolicy));
     if (stage === "overdue" || stage === "late") {
       const payBy = schedule.payBy;
       const daysOverdue = payBy ? Math.max(1, Math.ceil((now.getTime() - payBy.getTime()) / (24 * 60 * 60 * 1000))) : 1;
-      const graceStatusCopy = graceEndsLabel
-        ? `Your ${graceDays}-day grace period ${stage === "overdue" ? "ends" : "ended"} ${graceEndsLabel}.`
-        : `Your ${graceDays}-day grace period ${stage === "overdue" ? "is still active" : "has ended"}.`;
       if (record.reminderState.overdueWeekKey !== overdueWeekKey) {
         record.reminderState.overdueWeekKey = overdueWeekKey;
         reminders.push({
           buildingId: record.buildingId,
           houseNumber: record.houseNumber,
           title: "Rent Overdue",
-          message: `Rent is overdue by ${daysOverdue} day${daysOverdue === 1 ? "" : "s"}. Outstanding balance is KSh ${record.balanceKsh.toLocaleString("en-US")}. ${graceStatusCopy}`,
+          message: `Rent is overdue by ${daysOverdue} day${daysOverdue === 1 ? "" : "s"}. Outstanding balance is KSh ${record.balanceKsh.toLocaleString("en-US")}.`,
           level: "warning",
           createdAt,
           dedupeKey: `rent-reminder-overdue-${dedupeBase}-${overdueWeekKey}`
@@ -1352,6 +1414,9 @@ export class RentLedgerService {
       .filter((record) => buildingMatchesScope(record.buildingId, buildingId))
       .map((record) => {
         const snapshot = this.toSnapshot(record);
+        const rentPolicy = normalizeLatePenaltyPolicy(
+          this.latePenaltyPolicyResolver?.(record.buildingId, record.houseNumber)
+        );
         const latestPayment = record.payments[0];
         const rentMonth = rentMonthFigures({
           month,
@@ -1360,6 +1425,7 @@ export class RentLedgerService {
           cycleMonth: snapshot.currentBillingMonth,
           cycleDueDate: snapshot.dueDate,
           now,
+          schedulePolicy: schedulePolicy(rentPolicy),
           isBilled: (billingMonth) =>
             !this.billingHoldPredicate?.({
               buildingId: record.buildingId,
@@ -1472,7 +1538,7 @@ export class RentLedgerService {
 
   private applyLatePenaltyIfNeeded(record: RentDueRecord, now = new Date()): boolean {
     const policy = normalizeLatePenaltyPolicy(
-      this.latePenaltyPolicyResolver?.(record.buildingId)
+      this.latePenaltyPolicyResolver?.(record.buildingId, record.houseNumber)
     );
     if (!policy.enabled || policy.amountKsh <= 0) {
       return false;
@@ -1506,8 +1572,8 @@ export class RentLedgerService {
       return false;
     }
 
-    const penaltyStartsAt = new Date(dueDate);
-    penaltyStartsAt.setUTCDate(penaltyStartsAt.getUTCDate() + policy.graceDays);
+    const penaltyStartsAt =
+      rentSchedule(record.dueDate, schedulePolicy(policy)).graceEnds ?? dueDate;
     if (now.getTime() <= penaltyStartsAt.getTime()) {
       return false;
     }
@@ -1519,7 +1585,7 @@ export class RentLedgerService {
       amountKsh: policy.amountKsh,
       dueDate: record.dueDate,
       appliedAt,
-      note: `Fixed late rent penalty after ${policy.graceDays} grace day${
+      note: `Fixed late rent penalty after the ${policy.paymentWindowDays}-day payment window and ${policy.graceDays} additional grace day${
         policy.graceDays === 1 ? "" : "s"
       }.`
     };
@@ -1680,10 +1746,12 @@ export class RentLedgerService {
     const safeDueDate = Number.isNaN(dueDate.getTime()) ? new Date() : dueDate;
     const daysToDue = dayDiff(new Date(), safeDueDate);
     const policy = normalizeLatePenaltyPolicy(
-      this.latePenaltyPolicyResolver?.(record.buildingId)
+      this.latePenaltyPolicyResolver?.(record.buildingId, record.houseNumber)
     );
-    const overdueStartsAtDate = new Date(safeDueDate);
-    overdueStartsAtDate.setUTCDate(overdueStartsAtDate.getUTCDate() + policy.graceDays);
+    const policySchedule = schedulePolicy(policy);
+    const schedule = rentSchedule(record.dueDate, policySchedule);
+    const overdueStartsAtDate = schedule.payBy ?? safeDueDate;
+    const stage = rentStage(record.dueDate, new Date(), policySchedule);
     const balanceKsh = Math.max(0, Number(record.balanceKsh ?? 0));
     const monthlyRentKsh = Math.max(0, Number(record.monthlyRentKsh ?? 0));
     const currentBillingMonth = billingMonthFromDateTime(record.dueDate);
@@ -1729,14 +1797,13 @@ export class RentLedgerService {
       payments: [...record.payments],
       latePenaltyCharges: [...(record.latePenaltyCharges ?? [])],
       balanceSets: record.balanceSets ? [...record.balanceSets] : undefined,
-      // Overdue after the end of day 5 of the cycle, or when an older month
-      // is still owed (see rentSchedule.ts).
+      // The configured payment window and grace period determine this status.
       status:
         balanceKsh <= 0
           ? "clear"
           : balanceKsh > currentMonthOutstandingKsh ||
-              rentStage(record.dueDate) === "overdue" ||
-              rentStage(record.dueDate) === "late"
+              stage === "overdue" ||
+              stage === "late"
             ? "overdue"
             : "due_soon",
       paymentStatus,

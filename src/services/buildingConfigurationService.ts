@@ -33,6 +33,7 @@ export type BuildingConfigurationRecord = {
   includedWaterUnits: number | null;
   includedElectricityUnits: number | null;
   utilityBalanceVisibleDays: number;
+  rentPaymentWindowDays: number;
   rentGraceDays: number;
   lateRentPenaltyEnabled: boolean;
   lateRentPenaltyAmountKsh: number;
@@ -73,6 +74,7 @@ export interface UpdateBuildingConfigurationInput {
   includedWaterUnits?: number | null;
   includedElectricityUnits?: number | null;
   utilityBalanceVisibleDays?: number;
+  rentPaymentWindowDays?: number;
   rentGraceDays?: number;
   lateRentPenaltyEnabled?: boolean;
   lateRentPenaltyAmountKsh?: number;
@@ -111,7 +113,8 @@ const DEFAULT_CONFIG = {
   includedWaterUnits: null as number | null,
   includedElectricityUnits: null as number | null,
   utilityBalanceVisibleDays: 7,
-  rentGraceDays: 0,
+  rentPaymentWindowDays: 5,
+  rentGraceDays: 5,
   lateRentPenaltyEnabled: false,
   lateRentPenaltyAmountKsh: 0,
   allowManualRentPosting: true,
@@ -144,6 +147,7 @@ function mapConfig(value: BuildingConfiguration): BuildingConfigurationRecord {
     includedWaterUnits: value.includedWaterUnits ?? null,
     includedElectricityUnits: value.includedElectricityUnits ?? null,
     utilityBalanceVisibleDays: value.utilityBalanceVisibleDays,
+    rentPaymentWindowDays: value.rentPaymentWindowDays,
     rentGraceDays: value.rentGraceDays,
     lateRentPenaltyEnabled: value.lateRentPenaltyEnabled,
     lateRentPenaltyAmountKsh: value.lateRentPenaltyAmountKsh,

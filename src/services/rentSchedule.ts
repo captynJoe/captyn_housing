@@ -1,14 +1,17 @@
-// When rent turns from due to overdue to late, counted from each house's own
-// due day (day 1). Every house follows the same steps:
-//   day 1 to the end of day 5   due
-//   day 6 to the end of day 10  overdue (grace period)
-//   after day 10                late
-// Days are Nairobi days.
-
-export const RENT_PAY_WITHIN_DAYS = 5;
-export const RENT_GRACE_UNTIL_DAY = 10;
+// Rent dates are counted in Nairobi days from each house's configured due day.
+// The payment window and additional grace period come from the building policy.
 
 export type RentStage = "upcoming" | "due" | "overdue" | "late";
+
+export interface RentSchedulePolicy {
+  paymentWindowDays: number;
+  graceDays: number;
+}
+
+export const DEFAULT_RENT_SCHEDULE_POLICY: RentSchedulePolicy = {
+  paymentWindowDays: 5,
+  graceDays: 5
+};
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const NAIROBI_OFFSET_MS = 3 * 60 * 60 * 1000;
@@ -27,20 +30,39 @@ export function endOfRentDay(dueDate: string, day: number): Date | null {
   return start == null ? null : new Date(start + day * DAY_MS);
 }
 
-export function rentSchedule(dueDate: string) {
+function normalizedDays(value: number | undefined, fallback: number): number {
+  return Number.isFinite(value) ? Math.min(31, Math.max(0, Math.round(value as number))) : fallback;
+}
+
+export function rentSchedule(
+  dueDate: string,
+  policy: Partial<RentSchedulePolicy> = DEFAULT_RENT_SCHEDULE_POLICY
+) {
+  const paymentWindowDays = Math.max(
+    1,
+    normalizedDays(policy.paymentWindowDays, DEFAULT_RENT_SCHEDULE_POLICY.paymentWindowDays)
+  );
+  const graceDays = normalizedDays(policy.graceDays, DEFAULT_RENT_SCHEDULE_POLICY.graceDays);
   return {
-    payBy: endOfRentDay(dueDate, RENT_PAY_WITHIN_DAYS),
-    graceEnds: endOfRentDay(dueDate, RENT_GRACE_UNTIL_DAY)
+    // These are exclusive boundaries: payBy is the first moment rent is
+    // overdue, and graceEnds is the first moment a configured late fee can apply.
+    payBy: endOfRentDay(dueDate, paymentWindowDays),
+    graceEnds: endOfRentDay(dueDate, paymentWindowDays + graceDays)
   };
 }
 
-export function rentStage(dueDate: string, now = new Date()): RentStage {
+export function rentStage(
+  dueDate: string,
+  now = new Date(),
+  policy: Partial<RentSchedulePolicy> = DEFAULT_RENT_SCHEDULE_POLICY
+): RentStage {
   const start = startOfDueDay(dueDate);
   if (start == null) return "due";
   const time = now.getTime();
   if (time < start) return "upcoming";
-  if (time < start + RENT_PAY_WITHIN_DAYS * DAY_MS) return "due";
-  if (time < start + RENT_GRACE_UNTIL_DAY * DAY_MS) return "overdue";
+  const schedule = rentSchedule(dueDate, policy);
+  if (schedule.payBy && time < schedule.payBy.getTime()) return "due";
+  if (schedule.graceEnds && time < schedule.graceEnds.getTime()) return "overdue";
   return "late";
 }
 

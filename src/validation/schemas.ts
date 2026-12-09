@@ -260,7 +260,7 @@ export const landlordMessageSendSchema = z
       nonEmptyString.max(24).optional()
     ),
     phoneNumber: z.preprocess(emptyStringToUndefined, kenyaPhoneSchema.optional()),
-    phoneNumbers: z.array(kenyaPhoneSchema).max(10).optional(),
+    phoneNumbers: z.array(kenyaPhoneSchema).max(3).optional(),
     title: z.preprocess(emptyStringToUndefined, nonEmptyString.max(48).optional()),
     message: nonEmptyString.max(160)
   })
@@ -978,7 +978,8 @@ export const tenantAgreementUpsertSchema = z
   });
 
 export const landlordResidentPhoneUpdateSchema = z.object({
-  phoneNumber: kenyaPhoneSchema
+  phoneNumber: kenyaPhoneSchema,
+  additionalPhoneNumbers: z.array(kenyaPhoneSchema).max(2).optional().default([])
 });
 
 export const landlordHousePaymentDayUpdateSchema = z.object({
@@ -1091,6 +1092,7 @@ export const landlordPaymentAccessUpdateSchema = z
     rentEnabled: z.boolean().optional(),
     waterEnabled: z.boolean().optional(),
     electricityEnabled: z.boolean().optional(),
+    rentPaymentWindowDays: z.number().int().min(1).max(31).optional(),
     rentGraceDays: z.number().int().min(0).max(31).optional(),
     lateRentPenaltyEnabled: z.boolean().optional(),
     lateRentPenaltyAmountKsh: z.number().int().min(0).max(500_000).optional(),
@@ -1102,6 +1104,7 @@ export const landlordPaymentAccessUpdateSchema = z
       typeof value.rentEnabled === "boolean" ||
       typeof value.waterEnabled === "boolean" ||
       typeof value.electricityEnabled === "boolean" ||
+      typeof value.rentPaymentWindowDays === "number" ||
       typeof value.rentGraceDays === "number" ||
       typeof value.lateRentPenaltyEnabled === "boolean" ||
       typeof value.lateRentPenaltyAmountKsh === "number",
@@ -1158,6 +1161,7 @@ export const landlordBuildingConfigurationUpdateSchema = z
     includedWaterUnits: z.number().min(0).max(100_000).nullable().optional(),
     includedElectricityUnits: z.number().min(0).max(100_000).nullable().optional(),
     utilityBalanceVisibleDays: z.number().int().min(0).max(60).optional(),
+    rentPaymentWindowDays: z.number().int().min(1).max(31).optional(),
     rentGraceDays: z.number().int().min(0).max(31).optional(),
     lateRentPenaltyEnabled: z.boolean().optional(),
     lateRentPenaltyAmountKsh: z.number().int().min(0).max(500_000).optional(),
@@ -1184,6 +1188,7 @@ export const landlordBuildingConfigurationUpdateSchema = z
       value.defaultWaterFixedChargeKsh !== undefined ||
       value.defaultElectricityFixedChargeKsh !== undefined ||
       typeof value.utilityBalanceVisibleDays === "number" ||
+      typeof value.rentPaymentWindowDays === "number" ||
       value.defaultCombinedUtilityChargeKsh !== undefined ||
       value.defaultMonthlyRentKsh !== undefined ||
       value.defaultRentDueDay !== undefined ||

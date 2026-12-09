@@ -38,6 +38,8 @@ const residentHomeBreakdownEl = document.querySelector(".rv-overview .rv-balance
 const residentHomeMaintenanceEl = document.getElementById("resident-home-maintenance");
 const residentHomeMaintenanceTitleEl = document.getElementById("resident-home-maintenance-title");
 const residentHomeMaintenanceUpdateEl = document.getElementById("resident-home-maintenance-update");
+const residentMoveOutNoticesEl = document.getElementById("resident-move-out-notices");
+const residentMoveOutNoticeListEl = document.getElementById("resident-move-out-notice-list");
 const overviewRentBalanceEl = document.getElementById("overview-rent-balance");
 const overviewUtilityBalanceEl = document.getElementById("overview-utility-balance");
 const overviewOtherBalanceEl = document.getElementById("overview-other-balance");
@@ -3425,6 +3427,77 @@ function renderResidentPaymentReports(reports = []) {
     });
 }
 let residentAbsenceNotices = [];
+let residentMoveOutNotices = [];
+function renderResidentMoveOutNotices() {
+    if (!(residentMoveOutNoticesEl instanceof HTMLElement) || !(residentMoveOutNoticeListEl instanceof HTMLElement))
+        return;
+    residentMoveOutNoticeListEl.replaceChildren();
+    residentMoveOutNoticesEl.classList.toggle("hidden", residentMoveOutNotices.length === 0);
+    for (const notice of residentMoveOutNotices) {
+        const card = document.createElement("article");
+        card.className = "stack-item resident-move-out-notice-card";
+        const title = document.createElement("strong");
+        title.textContent = notice.title || "Move-out notice";
+        const meta = document.createElement("p");
+        meta.className = "item-details";
+        const issued = notice.issuedAt ? formatDateTime(notice.issuedAt) : "";
+        const moveOutDate = notice.moveOutDate
+            ? new Date(`${notice.moveOutDate}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })
+            : "";
+        meta.textContent = [notice.issuedByName ? `From ${notice.issuedByName}` : "From management", issued, moveOutDate ? `Move-out date ${moveOutDate}` : ""].filter(Boolean).join(" · ");
+        const body = document.createElement("p");
+        body.className = "item-details resident-move-out-notice-body";
+        body.textContent = notice.body || "";
+        card.append(title, meta, body);
+        if (notice.status === "acknowledged") {
+            const acknowledged = document.createElement("p");
+            acknowledged.className = "item-details";
+            acknowledged.textContent = `Receipt acknowledged ${formatDateTime(notice.acknowledgedAt)}. This confirms receipt, not agreement.`;
+            card.append(acknowledged);
+        }
+        else {
+            const receiptOnly = document.createElement("p");
+            receiptOnly.className = "item-details";
+            receiptOnly.textContent = "Acknowledging confirms you received this notice, not that you agree with it.";
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "rv-home-maintenance-link";
+            button.dataset.moveOutAcknowledge = notice.id;
+            button.textContent = "Acknowledge receipt";
+            card.append(receiptOnly, button);
+        }
+        residentMoveOutNoticeListEl.append(card);
+    }
+}
+async function loadResidentMoveOutNotices() {
+    try {
+        const payload = await requestJson("/api/user/move-out-notices", {}, { auth: true });
+        residentMoveOutNotices = Array.isArray(payload.data) ? payload.data : [];
+    }
+    catch {
+        residentMoveOutNotices = [];
+    }
+    renderResidentMoveOutNotices();
+}
+residentMoveOutNoticeListEl?.addEventListener("click", async (event) => {
+    const button = event.target instanceof HTMLElement ? event.target.closest("[data-move-out-acknowledge]") : null;
+    if (!(button instanceof HTMLButtonElement))
+        return;
+    button.disabled = true;
+    try {
+        await requestJson(`/api/user/move-out-notices/${encodeURIComponent(button.dataset.moveOutAcknowledge)}/acknowledge`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({})
+        }, { auth: true });
+        await loadResidentMoveOutNotices();
+        showFeedback("Receipt acknowledged.", "success");
+    }
+    catch (error) {
+        showFeedback(error instanceof Error ? error.message : "Could not acknowledge receipt.");
+        button.disabled = false;
+    }
+});
 function absenceMonthLabel(month) {
     const date = new Date(`${month}-01T12:00:00Z`);
     return date.toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
@@ -3975,6 +4048,7 @@ async function loadTenantData() {
         renderUtilityPayments(state.utilityPayments, messages.utilityPayments);
         renderResidentPaymentReports(data.residentPaymentReports ?? []);
         void loadResidentAbsence();
+        void loadResidentMoveOutNotices();
         syncPaymentMessaging();
         updateResidentNavDots();
         renderResidentIdentityNotice();

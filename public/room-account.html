@@ -57,13 +57,16 @@
         <div class="panel-head">
           <div>
             <h2>Resident phone number</h2>
-            <p class="status-text">This is the number used for payment receipts, reminders, verification codes, and password recovery.</p>
+            <p class="status-text">The main number is used to sign in and receive verification codes. Rent, payment, and utility messages can also go to up to two other numbers.</p>
           </div>
         </div>
         <form id="room-resident-phone-form" class="room-management-form">
           <div class="room-management-fields">
-            <label>Phone number<input name="phoneNumber" type="tel" inputmode="tel" autocomplete="tel" placeholder="07... or +254..." required /></label>
+            <label>Resident's main phone<input name="phoneNumber" type="tel" inputmode="tel" autocomplete="tel" placeholder="07... or +254..." required /></label>
+            <label>Additional message number 1<input name="additionalPhoneNumber" type="tel" inputmode="tel" autocomplete="off" placeholder="Parent, guardian, or other" /></label>
+            <label>Additional message number 2<input name="additionalPhoneNumber" type="tel" inputmode="tel" autocomplete="off" placeholder="Optional third recipient" /></label>
           </div>
+          <p class="status-text">Messages go to the main number and any numbers entered here. Verification codes and password recovery go only to the resident's main number. Maximum 3 recipients total.</p>
           <p id="room-resident-phone-status" class="status-text" aria-live="polite"></p>
           <div class="action-row"><button id="room-resident-phone-submit" type="submit">Update resident number</button></div>
         </form>
@@ -84,6 +87,26 @@
           <p id="room-payment-day-status" class="status-text" aria-live="polite"></p>
           <div class="action-row"><button id="room-payment-day-submit" type="submit">Save rent payment day</button></div>
         </form>
+      </section>
+
+      <section class="panel wide-panel room-account-move-out-notices-panel">
+        <div class="panel-head">
+          <div>
+            <h2>Move-out notices</h2>
+            <p class="status-text">Issue a written notice for the resident to review in their portal. Their acknowledgment records receipt, not agreement.</p>
+          </div>
+        </div>
+        <form id="room-move-out-notice-form" class="room-management-form">
+          <div class="room-management-fields">
+            <label>Notice title<input name="title" type="text" maxlength="120" placeholder="Move-out notice" required /></label>
+            <label>Move-out date (optional)<input name="moveOutDate" type="date" /></label>
+          </div>
+          <label>Notice details<textarea name="body" rows="5" maxlength="4000" placeholder="Write the notice the resident should review." required></textarea></label>
+          <p class="status-text">The SMS tells the resident to sign in and review the full notice. It also goes to any additional message numbers saved for this house.</p>
+          <p id="room-move-out-notice-status" class="status-text" aria-live="polite"></p>
+          <div class="action-row"><button id="room-move-out-notice-submit" type="submit">Issue notice and send SMS</button></div>
+        </form>
+        <div id="room-move-out-notices-list" class="stack-list"></div>
       </section>
 
       <section class="panel wide-panel room-account-actions-panel">
@@ -540,6 +563,6 @@
       </div>
     </section>
 
-    <script type="module" src="/room-account.js?v=2b31196f34"></script>
+    <script type="module" src="/room-account.js?v=6639af311a"></script>
   </body>
 </html>

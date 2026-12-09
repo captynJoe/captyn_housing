@@ -225,6 +225,7 @@ type TenantAgreementRecord = Prisma.TenantAgreementGetPayload<{
     sponsorPhone: true;
     emergencyContactName: true;
     emergencyContactPhone: true;
+    messageRecipientPhones: true;
     leaseStartDate: true;
     leaseEndDate: true;
     monthlyRentKsh: true;
@@ -290,6 +291,7 @@ function mapTenantAgreement(record: TenantAgreementRecord) {
     sponsorPhone: record.sponsorPhone ?? undefined,
     emergencyContactName: record.emergencyContactName ?? undefined,
     emergencyContactPhone: record.emergencyContactPhone ?? undefined,
+    messageRecipientPhones: normalizeStringList(record.messageRecipientPhones).slice(0, 2),
     leaseStartDate: toDateOnlyString(record.leaseStartDate),
     leaseEndDate: toDateOnlyString(record.leaseEndDate),
     monthlyRentKsh: record.monthlyRentKsh ?? undefined,
@@ -2596,6 +2598,7 @@ export class UserAccountService {
         sponsorPhone: true,
         emergencyContactName: true,
         emergencyContactPhone: true,
+        messageRecipientPhones: true,
         leaseStartDate: true,
         leaseEndDate: true,
         monthlyRentKsh: true,
@@ -2633,9 +2636,15 @@ export class UserAccountService {
     buildingId: string;
     houseNumber: string;
     phoneNumber: string;
+    additionalPhoneNumbers?: string[];
   }) {
     const houseNumber = normalizeHouseNumber(input.houseNumber);
     const phoneNumber = normalizeKenyaPhone(input.phoneNumber);
+    const additionalPhoneNumbers = [...new Set(
+      (input.additionalPhoneNumbers ?? [])
+        .map(normalizeKenyaPhone)
+        .filter((phone) => phone && phone !== phoneNumber)
+    )].slice(0, 2);
     return this.prisma.$transaction(async (tx) => {
       const tenancy = await tx.tenancy.findFirst({
         where: {
@@ -2648,20 +2657,50 @@ export class UserAccountService {
       });
       if (!tenancy) throw new Error("ACTIVE_TENANT_NOT_FOUND");
 
-      const existing = await tx.housingUser.findUnique({
-        where: { phone: phoneNumber },
+      const phoneChanged = tenancy.user.phone !== phoneNumber;
+      let updated = tenancy.user;
+      if (phoneChanged) {
+        const existing = await tx.housingUser.findUnique({
+          where: { phone: phoneNumber },
+          select: { id: true }
+        });
+        if (existing && existing.id !== tenancy.userId) throw new Error("PHONE_ALREADY_EXISTS");
+
+        updated = await tx.housingUser.update({
+          where: { id: tenancy.userId },
+          data: { phone: phoneNumber },
+          select: { id: true, phone: true }
+        });
+      }
+      const currentAgreement = await tx.tenantAgreement.findUnique({
+        where: { tenancyId: tenancy.id },
         select: { id: true }
       });
-      if (existing && existing.id !== tenancy.userId) throw new Error("PHONE_ALREADY_EXISTS");
-
-      const updated = await tx.housingUser.update({
-        where: { id: tenancy.userId },
-        data: { phone: phoneNumber },
-        select: { id: true, phone: true }
-      });
-      await tx.userSession.deleteMany({ where: { userId: tenancy.userId } });
-      await tx.residentAccessChallenge.deleteMany({ where: { userId: tenancy.userId } });
-      return { tenancyId: tenancy.id, userId: updated.id, phoneNumber: updated.phone };
+      if (currentAgreement || additionalPhoneNumbers.length > 0) {
+        await tx.tenantAgreement.upsert({
+          where: { tenancyId: tenancy.id },
+          update: { messageRecipientPhones: additionalPhoneNumbers },
+          create: {
+            tenancyId: tenancy.id,
+            buildingId: input.buildingId,
+            houseNumber,
+            residentUserId: tenancy.userId,
+            messageRecipientPhones: additionalPhoneNumbers,
+            status: "not_requested"
+          }
+        });
+      }
+      if (phoneChanged) {
+        await tx.userSession.deleteMany({ where: { userId: tenancy.userId } });
+        await tx.residentAccessChallenge.deleteMany({ where: { userId: tenancy.userId } });
+      }
+      return {
+        tenancyId: tenancy.id,
+        userId: updated.id,
+        phoneNumber: updated.phone,
+        phoneChanged,
+        messageRecipientPhones: additionalPhoneNumbers
+      };
     });
   }
 
@@ -2789,6 +2828,7 @@ export class UserAccountService {
         leaseEndDate: true,
         paymentDueDay: true,
         specialTerms: true,
+        messageRecipientPhones: true,
         status: true
       }
     });
@@ -2812,6 +2852,7 @@ export class UserAccountService {
         normalizeOptionalText(input.payload.emergencyContactName) ?? null,
       emergencyContactPhone:
         normalizeOptionalText(input.payload.emergencyContactPhone) ?? null,
+      messageRecipientPhones: normalizeStringList(existingAgreement?.messageRecipientPhones).slice(0, 2),
       leaseStartDate: input.payload.leaseStartDate
         ? new Date(`${input.payload.leaseStartDate}T00:00:00.000Z`)
         : null,
@@ -2887,6 +2928,7 @@ export class UserAccountService {
         sponsorPhone: true,
         emergencyContactName: true,
         emergencyContactPhone: true,
+        messageRecipientPhones: true,
         leaseStartDate: true,
         leaseEndDate: true,
         monthlyRentKsh: true,

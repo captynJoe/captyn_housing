@@ -14642,7 +14642,7 @@ async function bootstrap() {
       const result = await captynWifiIntegrationService.createLinkCode({
         phone: session.phoneNumber,
         buildingId: session.buildingId,
-        houseNumber: session.houseNumber,
+        houseNumber,
         tenancyId: session.tenancyId
       });
       if (result.status !== "ok" || !result.data?.code) {
@@ -16000,7 +16000,8 @@ async function bootstrap() {
       if (!expectedToken) {
         return res.status(503).json({ error: "CAPTYN_WIFI_INTEGRATION_TOKEN is not set on this server." });
       }
-      if (String(req.header("x-captyn-wifi-token") ?? "").trim() !== expectedToken) {
+      const suppliedToken = createHash("sha256").update(String(req.header("x-captyn-wifi-token") ?? "").trim()).digest();
+      if (!timingSafeEqual(suppliedToken, createHash("sha256").update(expectedToken).digest())) {
         return res.status(401).json({ error: "Invalid CAPTYN WiFi token." });
       }
       if (!repositoryContext.prisma) {
@@ -17617,11 +17618,17 @@ async function bootstrap() {
     }
   });
 
-  app.post("/api/admin/wifi/entitlements/:entitlementId/revoke", async (req, res, next) => {
+  app.post("/api/admin/buildings/:buildingId/wifi/entitlements/:entitlementId/revoke", async (req, res, next) => {
     try {
       const admin = getAdminSession(req, res, "admin");
       if (!admin) {
         return;
+      }
+
+      const buildingId = req.params.buildingId?.trim();
+      const building = buildingId ? await store.getBuilding(buildingId) : null;
+      if (!building) {
+        return res.status(404).json({ error: "Building not found" });
       }
 
       if (!captynWifiIntegrationService.enabled) {
@@ -17634,7 +17641,7 @@ async function bootstrap() {
       }
 
       const parsed = revokeWifiEntitlementSchema.parse(req.body ?? {});
-      const result = await captynWifiIntegrationService.revokeEntitlement(entitlementId, parsed.status);
+      const result = await captynWifiIntegrationService.revokeEntitlement(building.id, entitlementId, parsed.status);
       if (result.status !== "ok") {
         return res.status(result.status === "disabled" ? 503 : 502).json({
           error: result.status === "disabled" ? result.reason : result.error

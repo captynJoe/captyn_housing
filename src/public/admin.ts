@@ -2190,7 +2190,8 @@ if (adminWifiEntitlementsBodyEl instanceof HTMLElement) {
     }
 
     const entitlementId = String(target.dataset.entitlementId || "").trim();
-    if (!entitlementId) {
+    const buildingId = getSelectedAdminWifiBuildingId();
+    if (!entitlementId || !buildingId) {
       return;
     }
 
@@ -2207,7 +2208,7 @@ if (adminWifiEntitlementsBodyEl instanceof HTMLElement) {
     void (async () => {
       try {
         await requestJson(
-          `/api/admin/wifi/entitlements/${encodeURIComponent(entitlementId)}/revoke`,
+          `/api/admin/buildings/${encodeURIComponent(buildingId)}/wifi/entitlements/${encodeURIComponent(entitlementId)}/revoke`,
           {
             method: "POST",
             headers: { "content-type": "application/json" },

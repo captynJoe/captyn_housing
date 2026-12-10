@@ -121,10 +121,11 @@ export class CaptynWifiIntegrationService {
   }
 
   async revokeEntitlement(
+    buildingId: string,
     entitlementId: string,
     status: "revoked" | "suspended" = "revoked"
   ): Promise<CaptynWifiProxyResult<unknown>> {
-    return this.proxyRequest(`/api/integrations/housing/entitlements/${encodeURIComponent(entitlementId)}/revoke`, {
+    return this.proxyRequest(`/api/integrations/housing/sites/${encodeURIComponent(this.siteIdForBuilding(buildingId))}/entitlements/${encodeURIComponent(entitlementId)}/revoke`, {
       method: "POST",
       body: { status }
     });

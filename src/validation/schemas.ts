@@ -250,7 +250,7 @@ export const ownerNotificationReadSchema = z.object({
 
 export const landlordMessageSendSchema = z
   .object({
-    recipientScope: z.enum(["phone", "room", "building"]),
+    recipientScope: z.enum(["phone", "room", "building", "all_buildings"]),
     buildingId: z.preprocess(
       emptyStringToUndefined,
       nonEmptyString.max(120).optional()

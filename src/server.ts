@@ -11700,6 +11700,19 @@ async function bootstrap() {
     }
   });
 
+  const listAllBuildingMessageRecipients = async (): Promise<MessageCenterRecipient[]> => {
+    const buildings = await store.listBuildings();
+    const recipientGroups = await Promise.all(
+      buildings.map((building) => listBuildingMessageRecipients(building.id))
+    );
+    const seenPhones = new Set<string>();
+    return recipientGroups.flat().filter((recipient) => {
+      if (seenPhones.has(recipient.recipientPhone)) return false;
+      seenPhones.add(recipient.recipientPhone);
+      return true;
+    });
+  };
+
   app.get("/api/landlord/messages", async (req, res, next) => {
     try {
       const context = await resolveLandlordAccessContext(req, res);
@@ -12063,6 +12076,12 @@ async function bootstrap() {
       }
 
       const parsed = landlordMessageSendSchema.parse(req.body ?? {});
+      if (
+        parsed.recipientScope === "all_buildings" &&
+        context.role !== "admin" && context.role !== "root_admin"
+      ) {
+        return res.status(403).json({ error: "Only housing admins can message residents across all buildings." });
+      }
       if (context.role === "caretaker" && parsed.recipientScope === "phone") {
         return res.status(403).json({
           error: "House manager accounts can send messages only to assigned houses or buildings."
@@ -12092,16 +12111,20 @@ async function bootstrap() {
           buildingId,
           parsed.houseNumber ?? ""
         );
-      } else {
+      } else if (parsed.recipientScope === "building") {
         recipients = await listBuildingMessageRecipients(buildingId);
+      } else {
+        recipients = await listAllBuildingMessageRecipients();
       }
 
       if (recipients.length === 0) {
         return res.status(404).json({
           error:
-            parsed.recipientScope === "building"
-              ? "No active resident phone numbers were found for this building."
-              : "No active resident phone number was found for this house."
+            parsed.recipientScope === "all_buildings"
+              ? `No active resident phone numbers were found across ${BRAND_NAME}.`
+              : parsed.recipientScope === "building"
+                ? "No active resident phone numbers were found for this building."
+                : "No active resident phone number was found for this house."
         });
       }
 

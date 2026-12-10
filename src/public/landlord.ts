@@ -1683,21 +1683,30 @@ function getMessagePhoneNumbers() {
 function updateMessageCenterRecipientFields() {
   const scope = String(messageRecipientScopeEl?.value || "room");
   const caretaker = isCaretakerRole();
+  const canMessageAllBuildings = state.role === "admin" || state.role === "root_admin";
 
   if (messageRecipientScopeEl instanceof HTMLSelectElement) {
     const phoneOption = [...messageRecipientScopeEl.options].find(
       (option) => option.value === "phone"
     );
+    const allBuildingsOption = [...messageRecipientScopeEl.options].find(
+      (option) => option.value === "all_buildings"
+    );
     if (phoneOption) {
       phoneOption.disabled = caretaker;
     }
+    if (allBuildingsOption) {
+      allBuildingsOption.disabled = !canMessageAllBuildings;
+    }
     if (caretaker && scope === "phone") {
+      messageRecipientScopeEl.value = "room";
+    } else if (!canMessageAllBuildings && scope === "all_buildings") {
       messageRecipientScopeEl.value = "room";
     }
   }
 
   const nextScope = String(messageRecipientScopeEl?.value || "room");
-  messageBuildingFieldEl?.classList.toggle("hidden", nextScope === "phone");
+  messageBuildingFieldEl?.classList.toggle("hidden", nextScope === "phone" || nextScope === "all_buildings");
   messageHouseFieldEl?.classList.toggle("hidden", nextScope !== "room");
   messagePhoneFieldEl?.classList.toggle("hidden", nextScope !== "phone");
 
@@ -1715,9 +1724,11 @@ function updateMessageCenterRecipientFields() {
     );
     const houseNumber = String(messageHouseNumberEl?.value || "").trim();
     const phoneNumbers = getMessagePhoneNumbers();
-    messageRecipientSummaryEl.textContent = nextScope === "building"
-      ? `This sends to all active tenants in ${buildingName}.`
-      : nextScope === "phone"
+    messageRecipientSummaryEl.textContent = nextScope === "all_buildings"
+      ? "This sends to all active tenants across CAPTYN Housing."
+      : nextScope === "building"
+        ? `This sends to all active tenants in ${buildingName}.`
+        : nextScope === "phone"
         ? phoneNumbers.length > 3
           ? "Choose no more than 3 phone numbers."
           : phoneNumbers.length === 1
@@ -5628,10 +5639,12 @@ async function submitMessageCenter(event) {
     if (!window.confirm(`Send this SMS to ${phoneNumbers.length} phone numbers?\n\n${preview}`)) return;
   }
 
-  if (scope === "building") {
-    const buildingName = getBuildingDisplayNameById(buildingId, "this building");
+  if (scope === "building" || scope === "all_buildings") {
+    const audience = scope === "all_buildings"
+      ? "all active tenants across CAPTYN Housing"
+      : `all active tenants in ${getBuildingDisplayNameById(buildingId, "this building")}`;
     const preview = title ? `${title}: ${message}` : message;
-    const ok = window.confirm(`Send this SMS to all active tenants in ${buildingName}?\n\n${preview}`);
+    const ok = window.confirm(`Send this SMS to ${audience}?\n\n${preview}`);
     if (!ok) {
       return;
     }
@@ -5650,7 +5663,7 @@ async function submitMessageCenter(event) {
       },
       body: JSON.stringify({
         recipientScope: scope,
-        buildingId,
+        buildingId: scope === "all_buildings" ? "" : buildingId,
         houseNumber,
         phoneNumbers,
         title,

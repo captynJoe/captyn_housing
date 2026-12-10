@@ -1432,12 +1432,16 @@ export class RentLedgerService {
     // The building policy decides when unpaid rent becomes overdue.
     if (isOverdue) {
       const payBy = schedule.payBy;
-      const daysOverdue = payBy ? Math.max(1, Math.ceil((now.getTime() - payBy.getTime()) / (24 * 60 * 60 * 1000))) : 1;
       if (record.reminderState.overdueWeekKey !== overdueWeekKey) {
         record.reminderState.overdueWeekKey = overdueWeekKey;
-        const overdueMessage = !cycleIsOverdue
-          ? `Rent remains overdue. Current-month rent: KSh ${dueNow.currentMonthRentDueKsh.toLocaleString("en-US")}; earlier arrears: KSh ${dueNow.earlierArrearsKsh.toLocaleString("en-US")}.${dueNow.lateFeeDueKsh > 0 ? ` Posted late fee: KSh ${dueNow.lateFeeDueKsh.toLocaleString("en-US")}.` : ""}`
-          : `Rent is overdue by ${daysOverdue} day${daysOverdue === 1 ? "" : "s"}. Current-month rent: KSh ${dueNow.currentMonthRentDueKsh.toLocaleString("en-US")}; earlier arrears: KSh ${dueNow.earlierArrearsKsh.toLocaleString("en-US")}.${dueNow.lateFeeDueKsh > 0 ? ` Posted late fee: KSh ${dueNow.lateFeeDueKsh.toLocaleString("en-US")}.` : ""}`;
+        const graceThrough = schedule.graceEnds
+          ? new Date(schedule.graceEnds.getTime() - 24 * 60 * 60 * 1000)
+          : payBy;
+        const graceThroughLabel = graceThrough?.toLocaleDateString("en-GB", {
+          day: "numeric", month: "long", year: "numeric", timeZone: "Africa/Nairobi"
+        });
+        const unpaidRentKsh = dueNow.currentMonthRentDueKsh + dueNow.earlierArrearsKsh;
+        const overdueMessage = `Our records show KSh ${unpaidRentKsh.toLocaleString("en-US")} in unpaid rent. Your grace period runs through ${graceThroughLabel ?? "the applicable grace date"}. Please pay by then, or contact management if you've already paid.`;
         const penaltyAlreadyApplied = (record.latePenaltyCharges ?? []).some(
           (charge) => charge.billingMonth === currentBillingMonth
         );
@@ -1447,9 +1451,9 @@ export class RentLedgerService {
           !isHeld && record.reminderState.lateFeeWarningCycleKey !== currentBillingMonth
         ) {
           const penaltyDateLabel = penaltyStartsAt.toLocaleDateString("en-GB", {
-            day: "numeric", month: "short", year: "numeric", timeZone: "Africa/Nairobi"
+            day: "numeric", month: "long", year: "numeric", timeZone: "Africa/Nairobi"
           });
-          feeWarning = ` If unpaid by ${penaltyDateLabel}, a late fee of KSh ${penaltyPolicy.amountKsh.toLocaleString("en-US")} may apply.`;
+          feeWarning = ` From ${penaltyDateLabel}, a late fee of KSh ${penaltyPolicy.amountKsh.toLocaleString("en-US")} may apply under your tenancy terms.`;
           record.reminderState.lateFeeWarningCycleKey = currentBillingMonth;
         }
         reminders.push({

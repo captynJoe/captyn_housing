@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { houseStanding, phoneVariants, type HouseStanding } from "./services/houseStanding.js";
+import { houseStandingReport, phoneVariants, type HouseStanding, type HouseStandingBlocker } from "./services/houseStanding.js";
 import { balanceForRentMonth, rentMonthAtClose, rentMonthFigures, shiftMonth, type RentMonthFigures } from "./services/rentMonth.js";
 import {
   depositAfterMove,
@@ -3601,6 +3601,30 @@ async function bootstrap() {
     }
   };
 
+  const getHouseStandingForTenancy = async (buildingId: string, houseNumber: string, tenancyId: string) => {
+    const prisma = repositoryContext.prisma;
+    if (!prisma) throw new Error("House standing needs the database.");
+    const normalizedHouseNumber = normalizeHouseNumber(houseNumber);
+    const agreement = await prisma.tenantAgreement.findUnique({
+      where: { tenancyId },
+      select: {
+        identityNumber: true,
+        depositKsh: true,
+        depositPaidKsh: true,
+        utilityDepositKsh: true,
+        utilityDepositPaidKsh: true
+      }
+    });
+    await refreshRoomBillingHoldCache();
+    const standing = houseStandingReport({
+      houseNumber: normalizedHouseNumber,
+      rent: rentLedgerService.getRentDue(buildingId, normalizedHouseNumber),
+      utilityBills: utilityBillingService.listResidentVisibleBillsForHouse(buildingId, normalizedHouseNumber, undefined, 60),
+      deposit: agreement
+    });
+    return { agreement, standing };
+  };
+
   rentLedgerService.setBillingHoldPredicate((input) =>
     isRoomBillingHeld({
       buildingId: input.buildingId,
@@ -6547,6 +6571,42 @@ async function bootstrap() {
       });
     }
 
+    return notification;
+  };
+
+  const enqueueOwnerSystemNotification = async (input: {
+    title: string;
+    message: string;
+    action: string;
+    buildingId: string;
+    buildingName?: string;
+    houseNumber?: string;
+    dedupeKey: string;
+    metadata?: Record<string, unknown>;
+  }) => {
+    if (!userAccountService) return null;
+    const ownerStaff = await userAccountService.listLandlordAndStaffUsers(input.buildingId);
+    const recipientUserIds = [
+      ...ownerStaff.users.map((item) => item.id),
+      LEGACY_OWNER_ALERT_USER_ID
+    ];
+    const notification = ownerNotificationService.enqueue({
+      ...input,
+      level: "success",
+      source: "system",
+      actorName: "CAPTYN Housing",
+      actorRole: "system",
+      recipientUserIds
+    });
+    if (notification) {
+      void pushNotificationService.notifyUserIds(recipientUserIds, {
+        title: notification.title,
+        body: notification.message,
+        level: notification.level,
+        tag: notification.dedupeKey ?? `owner-alert-${notification.id}`,
+        url: notification.url ?? buildLandlordRoomUrl(input.buildingId, input.houseNumber)
+      });
+    }
     return notification;
   };
 
@@ -10355,10 +10415,10 @@ async function bootstrap() {
       if (!userAccountService || !repositoryContext.prisma) {
         return res.status(503).json({ error: "Resident access setup requires database-backed accounts." });
       }
-      if (await hasAnyActiveAuthSession(req)) {
+      const parsed = residentAccessCodeVerifySchema.parse(req.body ?? {});
+      if (parsed.purpose !== "password_reset" && await hasAnyActiveAuthSession(req)) {
         return res.status(409).json({ error: "Already signed in. Sign out before claiming resident access." });
       }
-      const parsed = residentAccessCodeVerifySchema.parse(req.body ?? {});
       const session = await userAccountService.completeResidentAccessClaim(parsed);
       if (parsed.purpose === "password_reset") {
         const request = [...residentPasswordRecoveryRequests.values()].find(
@@ -10376,6 +10436,9 @@ async function bootstrap() {
             reviewerNote: "Password reset completed after registered-phone code verification."
           });
         }
+      }
+      if (!session) {
+        return res.json({ data: {}, message: "Password reset successfully. Sign in with your new password when ready." });
       }
       const maxAgeMs = Math.max(0, new Date(session.expiresAt).getTime() - Date.now());
       res.cookie(userSessionCookieName, session.token, buildSessionCookieOptions(req, maxAgeMs));
@@ -11685,6 +11748,115 @@ async function bootstrap() {
     }
   });
 
+  const createMissedPaymentReceiptDrafts = async (buildingId: string, since: string) => {
+    const sinceMs = Date.parse(since);
+    const nowMs = Date.now();
+    if (!Number.isFinite(sinceMs)) return 0;
+    const building = await store.getBuilding(buildingId);
+    if (!building) return 0;
+
+    const outbound = outboundMessageService.list({ buildingId, limit: 500 });
+    const sentTags = new Set(outbound.filter((item) => item.status === "sent").map((item) => item.tag).filter(Boolean));
+    const receiptAlreadySent = (tag: string) => sentTags.has(tag) || [1, 2, 3].some((index) => sentTags.has(`${tag}-${index}`));
+    const existingDrafts = messageDraftService.list({ buildingId, limit: 500 });
+    const draftTags = new Set(existingDrafts.map((item) => item.tag).filter(Boolean));
+    let created = 0;
+
+    const addDraft = async (input: {
+      receiptTag: string;
+      houseNumber: string;
+      paidAt: string;
+      title: string;
+      body: string;
+      recipientUserId?: string;
+    }) => {
+      const paidAtMs = Date.parse(input.paidAt);
+      if (!Number.isFinite(paidAtMs) || paidAtMs < sinceMs || paidAtMs > nowMs || receiptAlreadySent(input.receiptTag) || draftTags.has(input.receiptTag)) return;
+      const recipients = await listRoomMessageRecipients(buildingId, input.houseNumber);
+      const recipient = recipients[0];
+      if (!recipient) return;
+      const currentTenancy = await repositoryContext.prisma?.tenancy.findFirst({
+        where: {
+          buildingId,
+          active: true,
+          unit: { houseNumber: normalizeHouseNumber(input.houseNumber) }
+        },
+        select: { userId: true, createdAt: true }
+      });
+      if (!currentTenancy || paidAtMs < currentTenancy.createdAt.getTime() ||
+        (input.recipientUserId && currentTenancy.userId !== input.recipientUserId)) return;
+      const composedBody = `${input.title}: ${input.body}`;
+      if (composedBody.length > 160) return;
+      messageDraftService.create({
+        provider: smsNotificationService.getProvider(),
+        source: "system",
+        category: "payment_receipt",
+        recipientKind: "room",
+        recipientUserId: recipient.recipientUserId,
+        recipientName: recipient.recipientName,
+        recipientPhone: recipient.recipientPhone,
+        buildingId,
+        buildingName: building.name,
+        houseNumber: normalizeHouseNumber(input.houseNumber),
+        title: input.title,
+        body: input.body,
+        tag: input.receiptTag,
+        actor: { name: "CAPTYN Housing", role: "system" }
+      });
+      draftTags.add(input.receiptTag);
+      created += 1;
+    };
+
+    for (const record of rentLedgerService.exportState().records) {
+      if (record.buildingId !== buildingId) continue;
+      for (const payment of record.payments ?? []) {
+        if (payment.provider === "deposit_credit") continue;
+        const receiptTag = `rent-payment-${payment.providerReference}`;
+        const rentAmountKsh = Math.max(0, Math.round(Number(payment.rentAmountKsh ?? payment.amountKsh)));
+        const depositAmountKsh = Math.max(0, Math.round(Number(payment.depositAmountKsh ?? 0)));
+        const provider = payment.provider.toUpperCase() === "MPESA" ? "M-PESA" : payment.provider.toUpperCase();
+        const reference = payment.providerReference ? ` Ref ${payment.providerReference}.` : "";
+        await addDraft({
+          receiptTag,
+          houseNumber: payment.houseNumber,
+          paidAt: payment.paidAt,
+          title: "Rent payment receipt",
+          body: `${provider} KSh ${Math.round(Number(payment.amountKsh)).toLocaleString("en-US")} received. Rent KSh ${rentAmountKsh.toLocaleString("en-US")}; deposit KSh ${depositAmountKsh.toLocaleString("en-US")}.${reference}`,
+          recipientUserId: payment.tenantUserId
+        });
+      }
+    }
+
+    const utilityPayments = new Map<string, UtilityBillingPersistedState["bills"][number]["payments"][number]>();
+    for (const bill of utilityBillingService.exportState().bills) {
+      if (bill.buildingId !== buildingId) continue;
+      for (const payment of bill.payments ?? []) {
+        if (payment.provider === "deposit_credit") continue;
+        utilityPayments.set(payment.id, payment);
+      }
+    }
+    for (const payment of utilityPayments.values()) {
+      const receiptTag = `utility-payment-${payment.utilityType}-${payment.id}`;
+      const provider = payment.provider.toUpperCase() === "MPESA" ? "M-PESA" : payment.provider.toUpperCase();
+      const reference = payment.providerReference ? ` Ref ${payment.providerReference}.` : "";
+      const month = /^\d{4}-\d{2}$/.test(String(payment.billingMonth ?? ""))
+        ? `${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][Number(payment.billingMonth!.slice(5, 7)) - 1]} ${payment.billingMonth!.slice(0, 4)}`
+        : "your";
+      await addDraft({
+        receiptTag,
+        houseNumber: payment.houseNumber,
+        paidAt: payment.paidAt,
+        title: `${payment.utilityType === "water" ? "Water" : "Electricity"} payment receipt`,
+        body: `${provider} KSh ${Math.round(Number(payment.amountKsh)).toLocaleString("en-US")} received for ${month} ${payment.utilityType} bill.${reference}`
+      });
+    }
+
+    if (created > 0) {
+      await appStateService?.queueSetJson(MESSAGE_DRAFTS_STATE_KEY, messageDraftService.exportState());
+    }
+    return created;
+  };
+
   app.patch("/api/landlord/messages/rules", async (req, res, next) => {
     try {
       const context = await resolveLandlordAccessContext(req, res);
@@ -11701,6 +11873,7 @@ async function bootstrap() {
         return res.status(403).json({ error: "Building access denied" });
       }
 
+      const previous = automaticMessageRuleService.getForBuilding(parsed.buildingId);
       const updated = automaticMessageRuleService.updateForBuilding(
         parsed.buildingId,
         {
@@ -11713,6 +11886,17 @@ async function bootstrap() {
           meterReadingReceiptsEnabled: parsed.meterReadingReceiptsEnabled
         }
       );
+      let draftedPaymentReceipts = 0;
+      const receiptsJustEnabled = parsed.automaticSmsEnabled === true && parsed.paymentReceiptsEnabled === true &&
+        !(previous.automaticSmsEnabled && previous.paymentReceiptsEnabled);
+      if (receiptsJustEnabled) {
+        const boundedSince = Date.now() - 30 * 24 * 60 * 60 * 1000;
+        try {
+          draftedPaymentReceipts = await createMissedPaymentReceiptDrafts(parsed.buildingId, new Date(boundedSince).toISOString());
+        } catch (error) {
+          console.error("Failed to draft missed payment receipts", { buildingId: parsed.buildingId, error });
+        }
+      }
       const automaticRules = await getAutomaticMessageRulesForContext(
         context,
         parsed.buildingId
@@ -11720,7 +11904,8 @@ async function bootstrap() {
 
       return res.json({
         data: {
-          automaticRules: automaticRules ?? mapAutomaticMessageRulesForClient(updated)
+          automaticRules: automaticRules ?? mapAutomaticMessageRulesForClient(updated),
+          draftedPaymentReceipts
         },
         role: context.role
       });
@@ -11820,7 +12005,7 @@ async function bootstrap() {
       const actor = actorFromLandlordContext(context);
       let failedCount = 0;
       for (const [index, target] of recipients.entries()) {
-        const tag = `manual-draft-${draft.id}-${index + 1}`;
+        const tag = draft.tag ? `${draft.tag}-${index + 1}` : `manual-draft-${draft.id}-${index + 1}`;
         try {
           await smsNotificationService.send({ to: target.recipientPhone, message: messageBody, tag });
           outboundMessageService.record({
@@ -14416,8 +14601,8 @@ async function bootstrap() {
     }
   });
 
-  // "Get free WiFi": the tenant is logged in here, so Housing vouches for their
-  // phone and house and passes back a one-time code for the WiFi portal.
+  // "Get free WiFi": check this tenant's house against the WiFi requirements
+  // before Housing vouches for their phone and issues a one-time portal code.
   app.post("/api/resident/wifi/link-code", async (req, res, next) => {
     try {
       const session = await getResidentSession(req, res);
@@ -14426,6 +14611,23 @@ async function bootstrap() {
       }
       if (!captynWifiIntegrationService.enabled) {
         return res.status(503).json({ error: "CAPTYN WiFi isn't connected right now. Try again later." });
+      }
+      if (!repositoryContext.prisma) {
+        return res.status(503).json({ error: "We couldn't check your home's WiFi requirements right now. Try again later." });
+      }
+      const { standing } = await getHouseStandingForTenancy(session.buildingId, session.houseNumber, session.tenancyId);
+      const houseNumber = standing.houseNumber ?? normalizeHouseNumber(session.houseNumber);
+      if (!standing.eligible) {
+        const messages: Record<HouseStandingBlocker, string> = {
+          rent_overdue: "rent is overdue",
+          utilities_overdue: "utilities are overdue",
+          deposit_due: "an agreed deposit is unpaid"
+        };
+        return res.status(403).json({
+          code: standing.reason,
+          codes: standing.blockers,
+          error: `House ${houseNumber} has unmet WiFi requirements: ${standing.blockers.map((blocker) => messages[blocker]).join("; ")}. Clear all listed balances in CAPTYN Housing, then check again.`
+        });
       }
       const result = await captynWifiIntegrationService.createLinkCode({
         phone: session.phoneNumber,
@@ -15815,16 +16017,7 @@ async function bootstrap() {
       }
 
       const houseNumber = normalizeHouseNumber(tenancy.unit.houseNumber);
-      const agreement = await repositoryContext.prisma.tenantAgreement.findUnique({
-        where: { tenancyId: tenancy.id },
-        select: {
-          identityNumber: true,
-          depositKsh: true,
-          depositPaidKsh: true,
-          utilityDepositKsh: true,
-          utilityDepositPaidKsh: true
-        }
-      });
+      const { agreement, standing } = await getHouseStandingForTenancy(buildingId, houseNumber, tenancy.id);
       if (identityNumber) {
         const normalizeIdentity = (value: string | null | undefined) =>
           String(value ?? "").replace(/[\s-]/g, "").toUpperCase();
@@ -15836,11 +16029,7 @@ async function bootstrap() {
         }
       }
 
-      await refreshRoomBillingHoldCache();
-      const rent = rentLedgerService.getRentDue(buildingId, houseNumber);
-      const utilityBills = utilityBillingService.listResidentVisibleBillsForHouse(buildingId, houseNumber, undefined, 60);
-      const deposit = agreement;
-      return res.json({ data: { ...houseStanding({ houseNumber, rent, utilityBills, deposit }), tenancyId: tenancy.id } });
+      return res.json({ data: { ...standing, tenancyId: tenancy.id } });
     } catch (error) {
       return next(error);
     }
@@ -15885,9 +16074,11 @@ async function bootstrap() {
           const tomorrowDate = new Date(today + "T00:00:00.000Z");
           tomorrowDate.setUTCDate(tomorrowDate.getUTCDate() + 1);
           const tomorrow = tomorrowDate.toISOString().slice(0, 10);
-          const notification = arrangement.status === "active" && arrangement.promisedDate === tomorrow
-            ? { title: "Rent payment due tomorrow", message: "Reminder: you agreed to pay KSh " + rentBalanceKsh.toLocaleString("en-US") + " by " + arrangement.promisedDate + ". Please make the payment by then. If already paid, please disregard.", level: "warning" as const, dedupeKey: "rent-promise-reminder-" + arrangement.id }
-            : arrangement.status === "missed"
+          const notification = arrangement.status === "active" && arrangement.promisedDate === today
+            ? { title: "Rent payment promise due today", message: "Today is your agreed rent payment date. Please pay the outstanding KSh " + rentBalanceKsh.toLocaleString("en-US") + " today. This promise will not be extended automatically. If already paid, please disregard.", level: "warning" as const, dedupeKey: "rent-promise-due-" + arrangement.id }
+            : arrangement.status === "active" && arrangement.promisedDate === tomorrow
+              ? { title: "Rent payment due tomorrow", message: "Reminder: you agreed to pay KSh " + rentBalanceKsh.toLocaleString("en-US") + " by " + arrangement.promisedDate + ". Please make the payment by then. If already paid, please disregard.", level: "warning" as const, dedupeKey: "rent-promise-reminder-" + arrangement.id }
+              : arrangement.status === "missed"
               ? { title: "Rent payment arrangement missed", message: "We have not received the rent payment agreed by " + arrangement.promisedDate + ". Your outstanding balance is KSh " + rentBalanceKsh.toLocaleString("en-US") + ". Please contact management to update your payment plan.", level: "warning" as const, dedupeKey: "rent-promise-missed-" + arrangement.id }
               : null;
           if (notification) {
@@ -16894,6 +17085,24 @@ async function bootstrap() {
           }
         );
 
+        const building = await store.getBuilding(pendingUtilityFromInit.buildingId);
+        await enqueueOwnerSystemNotification({
+          title: `${pendingUtilityFromInit.utilityType === "water" ? "Water" : "Electricity"} payment received`,
+          message: `M-PESA payment of KSh ${pendingUtilityFromInit.amountKsh.toLocaleString("en-US")} was recorded for ${building?.name ?? pendingUtilityFromInit.buildingId}, House ${pendingUtilityFromInit.houseNumber}.`,
+          action: "utility.payment.received",
+          buildingId: pendingUtilityFromInit.buildingId,
+          buildingName: building?.name,
+          houseNumber: pendingUtilityFromInit.houseNumber,
+          dedupeKey: `owner-utility-payment-${utilityData.event.id}`,
+          metadata: {
+            paymentId: utilityData.event.id,
+            providerReference,
+            amountKsh: pendingUtilityFromInit.amountKsh,
+            paidAt: extracted.paidAt ?? new Date().toISOString(),
+            utilityType: pendingUtilityFromInit.utilityType
+          }
+        });
+
         if (extracted.checkoutRequestId) {
           pendingUtilityStkRequests.delete(extracted.checkoutRequestId);
           persistRuntimeQueuesState();
@@ -16969,6 +17178,26 @@ async function bootstrap() {
       const outcome = rentLedgerService.recordMpesaPayment(normalized);
       const settlementBuildingId =
         normalized.buildingId ?? pendingRentFromInit?.buildingId ?? resolvedBuildingId;
+
+      if (outcome.applied && settlementBuildingId) {
+        const building = await store.getBuilding(settlementBuildingId);
+        await enqueueOwnerSystemNotification({
+          title: "Rent payment received",
+          message: `M-PESA payment of KSh ${normalized.amountKsh.toLocaleString("en-US")} was recorded for ${building?.name ?? settlementBuildingId}, House ${normalized.houseNumber}.`,
+          action: "rent.payment.received",
+          buildingId: settlementBuildingId,
+          buildingName: building?.name,
+          houseNumber: normalized.houseNumber,
+          dedupeKey: `owner-rent-payment-${outcome.event.id}`,
+          metadata: {
+            paymentId: outcome.event.id,
+            providerReference: normalized.providerReference,
+            amountKsh: normalized.amountKsh,
+            paidAt,
+            applied: outcome.applied
+          }
+        });
+      }
 
       try {
         if (!settlementBuildingId) {
@@ -21084,6 +21313,13 @@ async function bootstrap() {
         const registryRow = registryRows.find((row) => normalizeHouseNumber(row.houseNumber) === houseNumber);
         const balanceAtPromiseKsh = Math.max(0, Math.round(Number(rentDue?.balanceKsh ?? registryRow?.rentBalanceKsh ?? 0)));
         if (balanceAtPromiseKsh <= 0) return res.status(409).json({ error: "This house has no rent balance to arrange." });
+        const existingArrangement = getRentPaymentArrangement(building.id, houseNumber, balanceAtPromiseKsh);
+        if (existingArrangement?.status === "active") {
+          return res.status(409).json({ error: `A payment promise is already active through ${existingArrangement.promisedDate}. It cannot be extended while this balance remains unpaid.` });
+        }
+        if (existingArrangement?.status === "missed") {
+          return res.status(409).json({ error: `The payment promise due ${existingArrangement.promisedDate} was missed. No further promise can be recorded until the rent balance is cleared.` });
+        }
         const active = userAccountService
           ? await userAccountService.getActiveTenantAgreement({ buildingId: building.id, houseNumber })
           : null;

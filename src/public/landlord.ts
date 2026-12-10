@@ -1511,7 +1511,7 @@ function renderMessageAutomationGuide(rules, disabled = false) {
       name: "Rent overdue notice",
       active: automaticSmsEnabled && rules.overdueNoticesEnabled === true,
       trigger: `Starts ${overdueStartsOn}; repeats at most once per calendar week while a balance remains. An active payment promise suppresses it until its promised date.`,
-      example: "Rent is overdue by [days]. Outstanding balance is KSh [balance]."
+      example: "Our records show KSh [balance] in unpaid rent. Your grace period runs through [date]. Please pay by then, or contact management if you've already paid."
     },
     {
       name: "Late-fee warning",
@@ -1520,7 +1520,7 @@ function renderMessageAutomationGuide(rules, disabled = false) {
         ? `One day before the fee can apply (${feeStartsOn}), only if rent is still unpaid and that billing cycle is not on hold.`
         : "Unavailable until a positive late-fee amount is configured and late fees are enabled for this building.",
       example: feeConfigured
-        ? `If rent remains unpaid, a late fee of ${formatCurrency(penaltyAmount)} may be added from [date].`
+        ? `From [date], a late fee of ${formatCurrency(penaltyAmount)} may apply under your tenancy terms.`
         : "No late-fee warning is sent while fees are disabled."
     },
     {
@@ -1536,7 +1536,7 @@ function renderMessageAutomationGuide(rules, disabled = false) {
     {
       name: "Payment arrangement",
       active: automaticSmsEnabled && rules.rentRemindersEnabled === true,
-      trigger: "When management records a payment promise, the tenant is notified immediately; the sweep reminds them the day before and notifies management of a missed promise. A current promise suppresses ordinary rent reminders until its date.",
+      trigger: "When management records a payment promise, the tenant is notified immediately and reminded the day before and on the promised date. A promise cannot be extended while its balance remains unpaid; a missed promise stays locked until the balance is cleared. A current promise suppresses ordinary rent reminders until its date.",
       example: "Management recorded your agreement to pay KSh [balance] by [promised date]."
     },
     {
@@ -1548,7 +1548,7 @@ function renderMessageAutomationGuide(rules, disabled = false) {
     {
       name: "Payment receipts",
       active: automaticSmsEnabled && rules.paymentReceiptsEnabled === true,
-      trigger: "When a rent or utility payment has been recorded and applied to the tenant's account.",
+      trigger: "Future rent and utility receipts are sent after payment is recorded. When you enable this, recent receipts missed while it was off are added to drafts for review, not sent automatically.",
       example: "Payment of KSh [amount] received. Updated balance: KSh [balance]."
     },
     {
@@ -5433,7 +5433,10 @@ async function saveAutomaticMessageRules(event) {
       setAutomaticMessageRules(payload.data.automaticRules);
     }
     renderAutomaticMessageRules();
-    setStatus("Automatic message rules saved.");
+    const draftedReceipts = Math.max(0, Number(payload.data?.draftedPaymentReceipts ?? 0));
+    setStatus(draftedReceipts > 0
+      ? `Automatic message rules saved. ${draftedReceipts} missed payment ${draftedReceipts === 1 ? "receipt was" : "receipts were"} added to drafts for review.`
+      : "Automatic message rules saved.");
   } catch (error) {
     handleLandlordError(error, "Unable to save automatic message rules.");
   } finally {
@@ -15347,7 +15350,7 @@ function updateRentPaymentAllocationHelp() {
   if (!(rentPaymentAllocationHelpEl instanceof HTMLElement)) return;
   const total = Math.max(0, Number(rentPaymentAmountEl?.value ?? 0));
   const deposit = Math.max(0, Number(rentPaymentDepositAmountEl?.value ?? 0));
-  rentPaymentAllocationHelpEl.textContent = `KSh ${Math.round(Math.max(0, total - deposit))} will be applied to rent; KSh ${Math.round(deposit)} to deposit.`;
+  rentPaymentAllocationHelpEl.textContent = `KSh ${Math.round(Math.max(0, total - deposit))} will be applied to rent; KSh ${Math.round(deposit)} to deposit. A full deposit is one month's rent.`;
 }
 
 rentPaymentFormEl?.addEventListener("submit", (event) => {

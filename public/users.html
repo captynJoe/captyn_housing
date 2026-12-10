@@ -15,7 +15,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="CAPTYN" />
     <link rel="icon" href="/icons/housing-app.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="/users.css?v=2501da8bb1" />
+    <link rel="stylesheet" href="/users.css?v=c4b601bdc5" />
     <script src="/captyn-theme.js?v=6944e37fb6"></script>
     <link rel="stylesheet" href="/captyn-theme.css?v=d9fd4fe626" />
     <link rel="stylesheet" href="/resident-app/assets/resident.css?v=a47b60441f" />
@@ -206,6 +206,32 @@
         </form>
       </section>
 
+      <dialog id="resident-password-recovery-modal" class="resident-recovery-modal" aria-labelledby="resident-recovery-title">
+        <form method="dialog" class="resident-recovery-close-form">
+          <button type="submit" class="resident-recovery-close" aria-label="Close password recovery">×</button>
+        </form>
+        <div class="resident-recovery-heading">
+          <p class="eyebrow">Account recovery</p>
+          <h2 id="resident-recovery-title">Reset your password</h2>
+          <p>We’ll verify the home and phone on your tenancy, then send a one-time code.</p>
+        </div>
+        <section id="resident-recovery-step-details" class="resident-recovery-step">
+          <label>Building<select id="resident-recovery-building"></select></label>
+          <label>House number<input id="resident-recovery-house" type="text" maxlength="24" placeholder="A-12" /></label>
+          <label>Phone number<input id="resident-recovery-phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="07XXXXXXXX" /></label>
+          <button id="resident-recovery-send" type="button">Send reset code</button>
+        </section>
+        <section id="resident-recovery-step-code" class="resident-recovery-step hidden">
+          <p id="resident-recovery-destination" class="item-details"></p>
+          <label>SMS verification code<input id="resident-recovery-code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="6-digit code" /></label>
+          <label>New password<input id="resident-recovery-password" type="password" minlength="8" maxlength="128" autocomplete="new-password" placeholder="At least 8 characters" /></label>
+          <label>Confirm new password<input id="resident-recovery-confirm" type="password" minlength="8" maxlength="128" autocomplete="new-password" /></label>
+          <button id="resident-recovery-submit" type="button">Verify code and reset password</button>
+          <button id="resident-recovery-resend" type="button" class="ghost-btn">Send a new code</button>
+        </section>
+        <p id="resident-recovery-feedback" class="feedback hidden" role="status" aria-live="polite"></p>
+      </dialog>
+
       <section id="resident-password-change-panel" class="panel-card hidden">
         <section class="section-head">
           <h2>Update temporary password</h2>
@@ -279,9 +305,9 @@
               <div class="rv-home-maintenance-copy">
                 <p class="rv-home-maintenance-kicker">CAPTYN WiFi</p>
                 <strong id="resident-wifi-link-title">Get free WiFi</strong>
-                <p id="resident-wifi-link-detail" class="item-details">Link your house to CAPTYN WiFi.</p>
+                <p id="resident-wifi-link-detail" class="item-details">Free WiFi requires rent and utilities to be up to date and agreed deposits to be paid. Check your house before getting a code.</p>
               </div>
-              <button id="resident-wifi-link-btn" type="button" class="rv-home-maintenance-link">Get code</button>
+              <button id="resident-wifi-link-btn" type="button" class="rv-home-maintenance-link">Check &amp; get code</button>
             </section>
             <section id="resident-home-maintenance" class="rv-home-maintenance hidden" aria-label="Latest maintenance update">
               <div class="rv-home-maintenance-copy">
@@ -922,6 +948,6 @@
       </article>
     </section>
 
-    <script type="module" src="/resident-app/assets/resident.js?v=659da3c487"></script>
+    <script type="module" src="/resident-app/assets/resident.js?v=52927fa3c6"></script>
   </body>
 </html>

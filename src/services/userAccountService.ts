@@ -963,6 +963,7 @@ export class UserAccountService {
     phoneNumber: string;
     code: string;
     password: string;
+    purpose?: "phone_verification" | "password_reset";
   }) {
     await this.purgeExpiredSessions();
     const phoneNumber = normalizeKenyaPhone(input.phoneNumber);
@@ -1021,6 +1022,7 @@ export class UserAccountService {
     if ("error" in result) throw new Error(result.error);
     this.loginRateByPhone.delete(phoneNumber);
     this.loginRateByEmail.delete(normalizeEmail(result.user.email));
+    if (input.purpose === "password_reset") return null;
     return this.issueSessionForUser(result.user, { residentTenancyId: result.tenancyId });
   }
 

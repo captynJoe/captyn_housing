@@ -71,7 +71,7 @@ function classifySmsNotificationKind(
     return "late_fee";
   }
   if (dedupeKey.startsWith("rent-promise-missed-")) return "overdue_notice";
-  if (dedupeKey.startsWith("rent-promise-confirmed-") || dedupeKey.startsWith("rent-promise-reminder-")) return "rent_reminder";
+  if (dedupeKey.startsWith("rent-promise-confirmed-") || dedupeKey.startsWith("rent-promise-reminder-") || dedupeKey.startsWith("rent-promise-due-")) return "rent_reminder";
 
   if (dedupeKey.startsWith("utility-meter-reading-")) {
     return "meter_reading";
@@ -139,12 +139,17 @@ function allowSmsForCategory(
 const RESIDENT_PORTAL_URL = "https://housing.captyn.shop";
 const RESIDENT_PORTAL_SUFFIX = ` ${RESIDENT_PORTAL_URL}`;
 const RESIDENT_SMS_MAX_LENGTH = 160;
+const RESIDENT_CONCATENATED_SMS_MAX_LENGTH = 306;
 
 function buildSmsBody(notification: UserNotification, buildingName?: string): string {
   const heading = String(buildingName ?? "").replace(/\s+/g, " ").trim();
   const message = String(notification.message ?? "").replace(/\s+/g, " ").trim();
   const body = [heading, message].filter(Boolean).join(" ");
-  const maxBodyLength = RESIDENT_SMS_MAX_LENGTH - RESIDENT_PORTAL_SUFFIX.length;
+  const dedupeKey = String(notification.dedupeKey ?? "");
+  const maxSmsLength = dedupeKey.startsWith("rent-reminder-overdue-") || dedupeKey.startsWith("rent-promise-due-")
+    ? RESIDENT_CONCATENATED_SMS_MAX_LENGTH
+    : RESIDENT_SMS_MAX_LENGTH;
+  const maxBodyLength = maxSmsLength - RESIDENT_PORTAL_SUFFIX.length;
   if (body.length <= maxBodyLength) {
     return `${body}${RESIDENT_PORTAL_SUFFIX}`;
   }

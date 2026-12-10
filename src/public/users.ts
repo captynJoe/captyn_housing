@@ -85,6 +85,20 @@ const residentAccessPasswordEl = document.getElementById("resident-access-passwo
 const residentAccessClaimBtnEl = document.getElementById("resident-access-claim-btn");
 const residentLoginBtnEl = document.getElementById("resident-login-btn");
 const residentForgotBtnEl = document.getElementById("resident-forgot-btn");
+const residentRecoveryModalEl = document.getElementById("resident-password-recovery-modal");
+const residentRecoveryBuildingEl = document.getElementById("resident-recovery-building");
+const residentRecoveryHouseEl = document.getElementById("resident-recovery-house");
+const residentRecoveryPhoneEl = document.getElementById("resident-recovery-phone");
+const residentRecoveryDetailsEl = document.getElementById("resident-recovery-step-details");
+const residentRecoveryCodeStepEl = document.getElementById("resident-recovery-step-code");
+const residentRecoveryCodeEl = document.getElementById("resident-recovery-code");
+const residentRecoveryPasswordEl = document.getElementById("resident-recovery-password");
+const residentRecoveryConfirmEl = document.getElementById("resident-recovery-confirm");
+const residentRecoveryFeedbackEl = document.getElementById("resident-recovery-feedback");
+const residentRecoveryDestinationEl = document.getElementById("resident-recovery-destination");
+const residentRecoverySendEl = document.getElementById("resident-recovery-send");
+const residentRecoverySubmitEl = document.getElementById("resident-recovery-submit");
+const residentRecoveryResendEl = document.getElementById("resident-recovery-resend");
 let residentPasswordRecoveryMode = false;
 const residentAuthFeedbackEl = document.getElementById("resident-auth-feedback");
 
@@ -348,6 +362,19 @@ const REQUIRED_DOM_BINDINGS = Object.freeze([
   ["resident-access-claim-btn", residentAccessClaimBtnEl],
   ["resident-login-btn", residentLoginBtnEl],
   ["resident-forgot-btn", residentForgotBtnEl],
+  ["resident-password-recovery-modal", residentRecoveryModalEl],
+  ["resident-recovery-building", residentRecoveryBuildingEl],
+  ["resident-recovery-house", residentRecoveryHouseEl],
+  ["resident-recovery-phone", residentRecoveryPhoneEl],
+  ["resident-recovery-step-details", residentRecoveryDetailsEl],
+  ["resident-recovery-step-code", residentRecoveryCodeStepEl],
+  ["resident-recovery-code", residentRecoveryCodeEl],
+  ["resident-recovery-password", residentRecoveryPasswordEl],
+  ["resident-recovery-confirm", residentRecoveryConfirmEl],
+  ["resident-recovery-feedback", residentRecoveryFeedbackEl],
+  ["resident-recovery-send", residentRecoverySendEl],
+  ["resident-recovery-submit", residentRecoverySubmitEl],
+  ["resident-recovery-resend", residentRecoveryResendEl],
   ["resident-auth-feedback", residentAuthFeedbackEl],
   ["refresh-all-btn", refreshAllBtnEl],
   ["report-form", reportFormEl],
@@ -3439,11 +3466,17 @@ function renderAuthBuildingOptions(buildings) {
   placeholder.textContent = "Select building for access request";
   authBuildingIdEl.append(placeholder);
 
+  const recoveryPlaceholder = document.createElement("option");
+  recoveryPlaceholder.value = "";
+  recoveryPlaceholder.textContent = "Select your building";
+  residentRecoveryBuildingEl.append(recoveryPlaceholder);
+
   buildings.forEach((building) => {
     const option = document.createElement("option");
     option.value = building.id;
     option.textContent = getPublicBuildingLabel(building, "Building");
     authBuildingIdEl.append(option);
+    residentRecoveryBuildingEl.append(option.cloneNode(true));
   });
 
   updateResidentBranding();
@@ -4895,56 +4928,84 @@ function buildResidentSignupPayload() {
   };
 }
 
-async function requestResidentPasswordRecovery() {
+function showResidentRecoveryFeedback(message, kind = "info") {
+  residentRecoveryFeedbackEl.textContent = message;
+  residentRecoveryFeedbackEl.classList.remove("hidden", "success", "error", "info");
+  residentRecoveryFeedbackEl.classList.add(kind);
+}
+
+function openResidentPasswordRecovery() {
   clearFeedback();
   clearResidentAuthFeedback();
-  const payload = buildResidentAuthPayload();
+  residentRecoveryModalEl.querySelector("#resident-recovery-title").textContent = "Reset your password";
+  residentRecoveryBuildingEl.value = authBuildingIdEl.value || "";
+  residentRecoveryHouseEl.value = authHouseNumberEl.value || "";
+  residentRecoveryPhoneEl.value = authPhoneNumberEl.value || "";
+  residentRecoveryCodeEl.value = "";
+  residentRecoveryPasswordEl.value = "";
+  residentRecoveryConfirmEl.value = "";
+  residentRecoveryDetailsEl.classList.remove("hidden");
+  residentRecoveryCodeStepEl.classList.add("hidden");
+  residentRecoveryFeedbackEl.classList.add("hidden");
+  residentPasswordRecoveryMode = true;
+  residentRecoveryModalEl.showModal();
+}
 
-  if (!payload.buildingId || !payload.houseNumber || !payload.phoneNumber) {
-    showResidentAuthFeedback(
-      "Provide building, house number, and phone number for password recovery.",
-      "error",
-      { reveal: true }
-    );
+async function requestResidentPasswordRecovery() {
+  residentRecoveryFeedbackEl.classList.add("hidden");
+  const buildingId = String(residentRecoveryBuildingEl.value || "").trim();
+  const houseNumber = normalizeHouseNumber(residentRecoveryHouseEl.value);
+  const phoneNumber = String(residentRecoveryPhoneEl.value || "").trim();
+  if (!buildingId || !houseNumber || !phoneNumber) {
+    showResidentRecoveryFeedback("Choose your building and enter your house number and phone number.", "error");
     return;
   }
 
-  residentForgotBtnEl.disabled = true;
-
+  residentRecoverySendEl.disabled = true;
   try {
     const response = await requestJson("/api/auth/resident/access-code/request", {
       method: "POST",
-      headers: {
-        "content-type": "application/json"
-      },
-      body: JSON.stringify({
-        buildingId: payload.buildingId,
-        houseNumber: payload.houseNumber,
-        phoneNumber: payload.phoneNumber,
-        purpose: "password_reset"
-      })
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ buildingId, houseNumber, phoneNumber, purpose: "password_reset" })
     });
-
-    residentPasswordRecoveryMode = true;
-    const passwordLabel = residentAccessPasswordEl.closest("label");
-    if (passwordLabel?.firstChild) passwordLabel.firstChild.textContent = "Choose a new password";
-    residentAccessClaimBtnEl.textContent = "Verify code and reset password";
-    residentAccessClaimFieldsEl.classList.remove("hidden");
-    residentAccessCodeEl.focus();
-    showResidentAuthFeedback(
-      response.message ??
-        "If the details match an active tenancy, a verification code has been sent. Enter it with a new password to reset access.",
-      "success",
-      { reveal: true }
-    );
+    residentRecoveryDetailsEl.classList.add("hidden");
+    residentRecoveryCodeStepEl.classList.remove("hidden");
+    residentRecoveryDestinationEl.textContent = "If those details match an active tenancy, a code has been sent to its registered phone. Enter the code and choose a new password.";
+    showResidentRecoveryFeedback(response.message ?? "If the details match an active tenancy, a verification code has been sent.", "success");
+    residentRecoveryCodeEl.focus();
   } catch (error) {
-    const message =
-      error instanceof Error
-        ? error.message
-        : "Unable to submit password recovery request.";
-    showResidentAuthFeedback(message, "error", { reveal: true });
+    showResidentRecoveryFeedback(error instanceof Error ? error.message : "Unable to send a reset code.", "error");
   } finally {
-    residentForgotBtnEl.disabled = false;
+    residentRecoverySendEl.disabled = false;
+  }
+}
+
+async function submitResidentPasswordRecovery() {
+  const buildingId = String(residentRecoveryBuildingEl.value || "").trim();
+  const houseNumber = normalizeHouseNumber(residentRecoveryHouseEl.value);
+  const phoneNumber = String(residentRecoveryPhoneEl.value || "").trim();
+  const code = String(residentRecoveryCodeEl.value || "").trim();
+  const password = String(residentRecoveryPasswordEl.value || "");
+  const confirmPassword = String(residentRecoveryConfirmEl.value || "");
+  if (!/^\d{6}$/.test(code)) return showResidentRecoveryFeedback("Enter the six-digit SMS code.", "error");
+  if (password.length < 8) return showResidentRecoveryFeedback("Choose a password with at least 8 characters.", "error");
+  if (password !== confirmPassword) return showResidentRecoveryFeedback("The passwords do not match.", "error");
+
+  residentRecoverySubmitEl.disabled = true;
+  try {
+    const response = await requestJson("/api/auth/resident/access-code/verify", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ buildingId, houseNumber, phoneNumber, code, password, purpose: "password_reset" })
+    });
+    residentRecoveryCodeStepEl.classList.add("hidden");
+    showResidentRecoveryFeedback(response.message || "Password reset. You can now sign in.", "success");
+    residentPasswordRecoveryMode = false;
+    residentRecoveryModalEl.querySelector("#resident-recovery-title").textContent = "Password reset";
+  } catch (error) {
+    showResidentRecoveryFeedback(error instanceof Error ? error.message : "Unable to reset the password.", "error");
+  } finally {
+    residentRecoverySubmitEl.disabled = false;
   }
 }
 
@@ -5062,8 +5123,7 @@ async function claimResidentAccess() {
         houseNumber: payload.houseNumber,
         phoneNumber: payload.phoneNumber,
         code,
-        password,
-        ...(residentPasswordRecoveryMode ? { purpose: "password_reset" } : {})
+        password
       })
     });
     const token = response.data?.token;
@@ -6269,8 +6329,14 @@ function startResidentPortal() {
     void claimResidentAccess();
   });
 
-  residentForgotBtnEl.addEventListener("click", () => {
-    void requestResidentPasswordRecovery();
+  residentForgotBtnEl.addEventListener("click", openResidentPasswordRecovery);
+  residentRecoverySendEl.addEventListener("click", () => { void requestResidentPasswordRecovery(); });
+  residentRecoverySubmitEl.addEventListener("click", () => { void submitResidentPasswordRecovery(); });
+  residentRecoveryResendEl.addEventListener("click", () => { void requestResidentPasswordRecovery(); });
+  residentRecoveryModalEl.addEventListener("close", () => {
+    if (residentPasswordRecoveryMode) {
+      residentRecoveryModalEl.querySelector("#resident-recovery-title").textContent = "Reset your password";
+    }
   });
 
   residentPasswordChangeFormEl.addEventListener("submit", (event) => {
@@ -6583,7 +6649,7 @@ residentWifiLinkEl?.classList.remove("hidden");
 residentWifiLinkBtn?.addEventListener("click", async () => {
   if (!(residentWifiLinkBtn instanceof HTMLButtonElement)) return;
   residentWifiLinkBtn.disabled = true;
-  if (residentWifiLinkDetailEl) residentWifiLinkDetailEl.textContent = "Getting your code...";
+  if (residentWifiLinkDetailEl) residentWifiLinkDetailEl.textContent = "Checking rent, utilities, and agreed deposits...";
   try {
     const payload = await requestJson("/api/resident/wifi/link-code", { method: "POST" }, { auth: true });
     const code = String(payload?.data?.code || "");
@@ -6605,7 +6671,8 @@ residentWifiLinkBtn?.addEventListener("click", async () => {
     residentWifiCodeTimer = window.setInterval(render, 15000);
     residentWifiLinkBtn.textContent = "New code";
   } catch (error) {
-    if (residentWifiLinkDetailEl) residentWifiLinkDetailEl.textContent = error instanceof Error ? error.message : "Couldn't get a WiFi code. Try again.";
+    if (residentWifiLinkDetailEl) residentWifiLinkDetailEl.textContent = error instanceof Error ? error.message : "Couldn't check your WiFi requirements. Try again.";
+    residentWifiLinkBtn.textContent = "Check again";
   } finally {
     residentWifiLinkBtn.disabled = false;
   }

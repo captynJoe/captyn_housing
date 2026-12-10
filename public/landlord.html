@@ -1640,18 +1640,28 @@
           <form id="message-center-form" class="package-card message-center-compose">
             <div class="section-head message-center-rules-head">
               <h4>Send SMS</h4>
-              <p class="status-text">Choose a starting template, then review and edit it before sending.</p>
+              <p class="status-text">Choose a message type to load editable starting copy. Replace the [bracketed fields], then review before sending.</p>
             </div>
             <label>
-              Quick template
+              Message type
               <select id="message-template-select">
-                <option value="">Write a custom message</option>
+                <option value="">Choose a starting message (optional)</option>
+                <option value="rent_due">Rent due reminder</option>
+                <option value="rent_overdue">Rent overdue / grace deadline</option>
+                <option value="rent_promise_confirmed">Payment promise recorded</option>
+                <option value="rent_promise_due">Promised payment due today</option>
+                <option value="rent_promise_missed">Missed payment promise</option>
+                <option value="rent_payment_day">Rent payment date</option>
                 <option value="rent_reminder">Rent reminder</option>
-                <option value="payment_received">Payment received</option>
+                <option value="payment_received">Rent payment received</option>
                 <option value="deposit_request">Deposit request</option>
+                <option value="deposit_received">Deposit payment received</option>
                 <option value="utility_reminder">Utility bill reminder</option>
+                <option value="utility_overdue">Utility bill overdue</option>
+                <option value="utility_payment_received">Utility payment received</option>
                 <option value="meter_reading">Meter reading update</option>
-                <option value="late_fee">Late fee notice</option>
+                <option value="late_fee_warning">Possible late fee</option>
+                <option value="late_fee">Late fee applied</option>
                 <option value="maintenance">Maintenance update</option>
               </select>
             </label>
@@ -2453,6 +2463,6 @@
       <section id="landlord-error" class="error-box hidden"></section>
     </main>
 
-    <script type="module" src="/landlord.js?v=2bfc69d57b"></script>
+    <script type="module" src="/landlord.js?v=82a4025635"></script>
   </body>
 </html>

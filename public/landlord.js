@@ -1254,29 +1254,69 @@ function renderMessageAutomationGuide(rules, disabled = false) {
     messageAutomationGuideEl.append(heading, intro, table, deliveryNote);
 }
 const MESSAGE_TEMPLATES = {
+    rent_due: {
+        title: "Rent due reminder",
+        body: "Rent of KSh [AMOUNT] is due on [DATE]. Please pay by then. If already paid, please disregard."
+    },
+    rent_overdue: {
+        title: "Rent overdue",
+        body: "Rent balance KSh [BALANCE] is overdue. Grace runs through [DATE]. Please pay by then or contact management if already paid."
+    },
+    rent_promise_confirmed: {
+        title: "Payment promise recorded",
+        body: "We recorded your promise to pay KSh [AMOUNT] by [DATE]. Please keep this date. Contact management if already paid."
+    },
+    rent_promise_due: {
+        title: "Promised payment due today",
+        body: "Your promised rent payment of KSh [AMOUNT] is due today, [DATE]. Please pay today. If already paid, please disregard."
+    },
+    rent_promise_missed: {
+        title: "Missed payment promise",
+        body: "We have not recorded the payment promised by [DATE]. KSh [BALANCE] remains due. Please contact management today."
+    },
+    rent_payment_day: {
+        title: "Rent payment date",
+        body: "Rent is due on the [DAY] of each month. Please contact management if you have questions about your payment date."
+    },
     rent_reminder: {
         title: "Rent reminder",
-        body: "Your rent payment is due. Please check your resident account for the exact balance and payment date: https://housing.captyn.shop"
+        body: "Your rent payment is due. Check your resident account for the balance and due date: housing.captyn.shop"
     },
     payment_received: {
-        title: "Payment received",
-        body: "Your payment is recorded. View your updated account: https://housing.captyn.shop"
+        title: "Rent payment received",
+        body: "We received KSh [AMOUNT] for rent on [DATE]. Check your resident account for your updated balance."
     },
     deposit_request: {
         title: "Deposit request",
-        body: "Please pay your agreed security deposit of KSh [AMOUNT] by [DATE]. Use [PAYMENT METHOD] and share proof of payment. Contact management if already paid."
+        body: "Pay your agreed rent deposit of KSh [AMOUNT] by [DATE]. Use [METHOD] and share proof. Contact management if already paid."
+    },
+    deposit_received: {
+        title: "Deposit payment received",
+        body: "We received KSh [AMOUNT] toward your rent deposit. Remaining deposit: KSh [BALANCE]. Contact management if this is incorrect."
     },
     utility_reminder: {
         title: "Utility bill reminder",
-        body: "Your utility bill is ready. View amount and due date: https://housing.captyn.shop"
+        body: "Your [UTILITY] bill of KSh [AMOUNT] is due on [DATE]. Please pay by then. If already paid, please disregard."
+    },
+    utility_overdue: {
+        title: "Utility bill overdue",
+        body: "Your [UTILITY] balance of KSh [BALANCE] for [MONTH] is overdue. Please pay or contact management if already paid."
+    },
+    utility_payment_received: {
+        title: "Utility payment received",
+        body: "We received KSh [AMOUNT] for your [UTILITY] bill for [MONTH]. Check your resident account for the updated balance."
     },
     meter_reading: {
         title: "Meter reading update",
-        body: "Your reading is recorded. View reading and bill: https://housing.captyn.shop"
+        body: "Your [UTILITY] meter reading of [READING] units was recorded on [DATE]. Check your resident account for the bill."
+    },
+    late_fee_warning: {
+        title: "Possible late fee",
+        body: "If rent remains unpaid from [DATE], a late fee of KSh [AMOUNT] may apply under your tenancy terms."
     },
     late_fee: {
-        title: "Late fee notice",
-        body: "A late fee was applied. View your updated rent balance: https://housing.captyn.shop"
+        title: "Late fee applied",
+        body: "A late fee of KSh [AMOUNT] has been added to your rent balance. Check your resident account for the updated amount."
     },
     maintenance: {
         title: "Maintenance update",
@@ -1350,12 +1390,13 @@ function updateMessageCharacterCount() {
     const body = String(messageBodyEl?.value ?? "").trim();
     const length = title ? `${title}: ${body}`.length : body.length;
     const overLimit = length > 160;
-    messageCharacterCountEl.textContent = `${length}/160`;
+    const hasUnfilledFields = /\[[^\]]+\]/.test(`${title} ${body}`);
+    messageCharacterCountEl.textContent = `${length}/160${hasUnfilledFields ? " · Replace bracketed fields" : ""}`;
     messageCharacterCountEl.classList.toggle("is-over-limit", overLimit);
     if (messageSendBtnEl instanceof HTMLButtonElement) {
         const phoneScope = String(messageRecipientScopeEl?.value || "room") === "phone";
         const phoneNumbers = getMessagePhoneNumbers();
-        messageSendBtnEl.disabled = !state.messageCenterSms?.enabled || state.buildings.length === 0 || !body || overLimit || (phoneScope && (!phoneNumbers.length || phoneNumbers.length > 3));
+        messageSendBtnEl.disabled = !state.messageCenterSms?.enabled || state.buildings.length === 0 || !body || overLimit || hasUnfilledFields || (phoneScope && (!phoneNumbers.length || phoneNumbers.length > 3));
     }
 }
 function renderMessageCenter() {

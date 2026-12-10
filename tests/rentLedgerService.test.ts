@@ -753,8 +753,9 @@ test("overdue reminder after early cycle rollover shows only rent due now and it
   const reminders = service.collectAutoReminders(BUILDING_A, "ROLLOVER-1");
   assert.equal(reminders.length, 1);
   assert.equal(reminders[0].title, "Rent Overdue");
-  assert.match(reminders[0].message, /Current-month rent: KSh 5,000/);
-  assert.match(reminders[0].message, /Posted late fee: KSh 350/);
+  assert.match(reminders[0].message, /KSh 5,000 in unpaid rent/);
+  assert.match(reminders[0].message, /A late fee of KSh 350 has already been posted/);
+  assert.match(reminders[0].message, /grace period runs through 10 January 2027/);
   assert.doesNotMatch(reminders[0].message, /KSh 10,350|may apply/);
 });
 

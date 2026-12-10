@@ -1441,7 +1441,10 @@ export class RentLedgerService {
           day: "numeric", month: "long", year: "numeric", timeZone: "Africa/Nairobi"
         });
         const unpaidRentKsh = dueNow.currentMonthRentDueKsh + dueNow.earlierArrearsKsh;
-        const overdueMessage = `Our records show KSh ${unpaidRentKsh.toLocaleString("en-US")} in unpaid rent. Your grace period runs through ${graceThroughLabel ?? "the applicable grace date"}. Please pay by then, or contact management if you've already paid.`;
+        const postedFeeText = dueNow.lateFeeDueKsh > 0
+          ? ` A late fee of KSh ${dueNow.lateFeeDueKsh.toLocaleString("en-US")} has already been posted.`
+          : "";
+        const overdueMessage = `Our records show KSh ${unpaidRentKsh.toLocaleString("en-US")} in unpaid rent.${postedFeeText} Your grace period runs through ${graceThroughLabel ?? "the applicable grace date"}. Please pay by then, or contact management if you've already paid.`;
         const penaltyAlreadyApplied = (record.latePenaltyCharges ?? []).some(
           (charge) => charge.billingMonth === currentBillingMonth
         );

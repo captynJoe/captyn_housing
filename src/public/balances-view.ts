@@ -3,7 +3,7 @@
 // (tagged "Manually adjusted" with a reason), and mark the room as checked.
 
 export interface BalanceAdjustmentInfo {
-  kind: "rent" | "utility";
+  kind: "rent" | "utility" | "deposit";
   previousKsh: number;
   newKsh: number;
   reason: string;
@@ -19,6 +19,7 @@ export interface BalanceRow {
   // Rent/utilities billed this month (billing holds); see houseBilling.ts.
   billing?: { rent: { billed: boolean; reason?: string }; utilities: { billed: boolean; utilityType?: string; reason?: string } };
   rent: { balanceKsh: number; monthlyRentKsh: number; dueDate: string; status: string } | null;
+  deposit: { balanceKsh: number; requiredKsh: number; paidKsh: number };
   utilities: { water: number; electricity: number; total: number };
   totalKsh: number;
   lastAdjustment: BalanceAdjustmentInfo | null;
@@ -26,7 +27,7 @@ export interface BalanceRow {
 }
 
 export type BalanceFilter = "all" | "unchecked" | "owing";
-export type BalanceType = "both" | "rent" | "utilities";
+export type BalanceType = "both" | "rent" | "utilities" | "deposit";
 
 // "Rent not billed · Owner's house" -- so nobody chases a house for what
 // it isn't charged.
@@ -46,6 +47,9 @@ export function getBalanceAmount(row: BalanceRow, type: BalanceType = "both"): n
   }
   if (type === "utilities") {
     return Math.max(0, Number(row.utilities.total) || 0);
+  }
+  if (type === "deposit") {
+    return Math.max(0, Number(row.deposit.balanceKsh) || 0);
   }
   return Math.max(0, Number(row.totalKsh) || 0);
 }
@@ -169,7 +173,7 @@ export function createBalancesView(deps: BalancesViewDeps) {
     const occupied = rows.filter((row) => row.hasActiveResident);
     const checked = occupied.filter((row) => isCheckedToday(row)).length;
     const owing = rows.reduce((sum, row) => sum + getBalanceAmount(row, balanceType), 0);
-    const owingLabel = balanceType === "rent" ? "rent owed" : balanceType === "utilities" ? "utilities owed" : "owed in total";
+    const owingLabel = balanceType === "rent" ? "rent owed" : balanceType === "utilities" ? "utilities owed" : balanceType === "deposit" ? "deposits owed" : "owed in total";
     summaryEl.innerHTML = [
       `<span class="mr-chip ${checked === occupied.length && occupied.length > 0 ? "is-ok" : ""}">${checked} of ${occupied.length} checked today</span>`,
       `<span class="mr-chip is-rate">${escapeHtml(money(owing))} ${owingLabel}</span>`
@@ -188,12 +192,27 @@ export function createBalancesView(deps: BalancesViewDeps) {
 
   function renderPayPanel(row: BalanceRow) {
     const hasUtilities = row.utilities.total > 0;
-    const targets: Array<"rent" | "utility"> = balanceType === "rent"
+    const targets: Array<"rent" | "utility" | "deposit"> = balanceType === "rent"
       ? ["rent"]
       : balanceType === "utilities"
         ? ["utility"]
-        : ["rent", "utility"];
-    const selectedTarget = balanceType === "utilities" || (hasUtilities && !row.rent) ? "utility" : "rent";
+        : balanceType === "deposit"
+          ? row.deposit.balanceKsh > 0 ? ["deposit"] : []
+          : [
+              ...(row.rent ? ["rent" as const] : []),
+              ...(hasUtilities ? ["utility" as const] : []),
+              ...(row.deposit.balanceKsh > 0 ? ["deposit" as const] : [])
+            ];
+    if (targets.length === 0) {
+      return `<div class="bal-panel"><p class="bal-note">There is no rent deposit due for this house. Set up the agreed deposit in Rent Setup first.</p><div class="bal-panel-actions"><button type="button" class="ghost-btn" data-action="close">Close</button></div></div>`;
+    }
+    const selectedTarget = balanceType === "utilities"
+      ? "utility"
+      : balanceType === "deposit"
+        ? "deposit"
+        : hasUtilities && !row.rent
+          ? "utility"
+          : "rent";
     return `<form class="bal-panel" data-panel="pay">
       <div class="bal-fields">
         <label>Amount (KSh)
@@ -201,7 +220,7 @@ export function createBalancesView(deps: BalancesViewDeps) {
         </label>
         <label>For
           <select name="target" class="bal-input">
-            ${targets.map((target) => `<option value="${target}"${target === selectedTarget ? " selected" : ""}>${target === "rent" ? "Rent" : "Utilities"}</option>`).join("")}
+            ${targets.map((target) => `<option value="${target}"${target === selectedTarget ? " selected" : ""}>${target === "rent" ? "Rent" : target === "deposit" ? "Rent deposit" : "Utilities"}</option>`).join("")}
           </select>
         </label>
         <label>Method
@@ -226,8 +245,12 @@ export function createBalancesView(deps: BalancesViewDeps) {
     if (!adjustmentsAvailable) {
       return `<p class="bal-note">Adjustments need the database connection, which is unavailable right now.</p>`;
     }
-    const showRent = balanceType !== "utilities";
-    const showUtilities = balanceType !== "rent";
+    if (balanceType === "deposit" && row.deposit.requiredKsh <= 0) {
+      return `<div class="bal-panel"><p class="bal-note">Set up the agreed rent deposit in Rent Setup before adjusting a deposit balance.</p><div class="bal-panel-actions"><button type="button" class="ghost-btn" data-action="close">Close</button></div></div>`;
+    }
+    const showRent = balanceType === "both" || balanceType === "rent";
+    const showUtilities = balanceType === "both" || balanceType === "utilities";
+    const showDeposit = balanceType === "both" || balanceType === "deposit";
     return `<form class="bal-panel" data-panel="adjust">
       <p class="bal-note">The tenant will see this as "Manually adjusted" with your reason.</p>
       <div class="bal-fields">
@@ -244,6 +267,13 @@ export function createBalancesView(deps: BalancesViewDeps) {
           showUtilities
             ? `<label>Utilities owed (KSh)
                 <input name="utility" class="bal-input" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" value="${escapeHtml(row.utilities.total)}" />
+              </label>`
+            : ""
+        }
+        ${
+          showDeposit
+            ? `<label>Rent deposit owed (KSh)
+                <input name="deposit" class="bal-input" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" value="${escapeHtml(row.deposit.balanceKsh)}" ${row.deposit.requiredKsh > 0 ? "" : "disabled"} />
               </label>`
             : ""
         }
@@ -264,10 +294,13 @@ export function createBalancesView(deps: BalancesViewDeps) {
     const figures = balanceType === "both"
       ? `<div><dt>Rent</dt><dd>${row.rent ? escapeHtml(money(row.rent.balanceKsh)) : "Not set up"}</dd></div>
         <div><dt>Utilities</dt><dd>${escapeHtml(money(row.utilities.total))}</dd></div>
+        <div><dt>Rent deposit</dt><dd>${escapeHtml(money(row.deposit.balanceKsh))}</dd></div>
         <div class="bal-total"><dt>Total</dt><dd>${escapeHtml(money(selectedBalanceKsh))}</dd></div>`
       : balanceType === "rent"
         ? `<div class="bal-total"><dt>Rent balance</dt><dd>${row.rent ? escapeHtml(money(row.rent.balanceKsh)) : "Not set up"}</dd></div>`
-        : `<div class="bal-total"><dt>Utilities balance</dt><dd>${escapeHtml(money(row.utilities.total))}</dd></div>`;
+        : balanceType === "deposit"
+          ? `<div class="bal-total"><dt>Rent deposit due</dt><dd>${escapeHtml(money(row.deposit.balanceKsh))}${row.deposit.requiredKsh > 0 ? ` <small>of ${escapeHtml(money(row.deposit.requiredKsh))}</small>` : ""}</dd></div>`
+          : `<div class="bal-total"><dt>Utilities balance</dt><dd>${escapeHtml(money(row.utilities.total))}</dd></div>`;
     const panel =
       openPanel && openPanel.houseNumber === row.houseNumber
         ? openPanel.panel === "pay"
@@ -276,7 +309,7 @@ export function createBalancesView(deps: BalancesViewDeps) {
         : "";
     const adjustment = row.lastAdjustment
       ? `<p class="bal-tag">Manually adjusted · ${escapeHtml(shortDate(row.lastAdjustment.adjustedAt))} · ${
-          row.lastAdjustment.kind === "rent" ? "Rent" : "Utilities"
+          row.lastAdjustment.kind === "rent" ? "Rent" : row.lastAdjustment.kind === "deposit" ? "Rent deposit" : "Utilities"
         } ${escapeHtml(money(row.lastAdjustment.previousKsh))} → ${escapeHtml(
           money(row.lastAdjustment.newKsh)
         )}${row.lastAdjustment.reason ? ` · ${escapeHtml(row.lastAdjustment.reason)}` : ""}</p>`
@@ -337,6 +370,8 @@ export function createBalancesView(deps: BalancesViewDeps) {
                 ? "No house has a rent balance."
                 : balanceType === "utilities"
                   ? "No house has a utility balance."
+                  : balanceType === "deposit"
+                    ? "No house has a rent deposit balance."
                   : "No house owes anything."
               : "No houses in this building yet."
         }</p>`;
@@ -422,7 +457,11 @@ export function createBalancesView(deps: BalancesViewDeps) {
     if (utilityValue !== null && utilityValue !== row.utilities.total) {
       body.utilityBalanceKsh = utilityValue;
     }
-    if (body.rentBalanceKsh === undefined && body.utilityBalanceKsh === undefined) {
+    const depositValue = row.deposit.requiredKsh > 0 ? wholeNumber(String(data.get("deposit") ?? "")) : null;
+    if (depositValue !== null && depositValue !== row.deposit.balanceKsh) {
+      body.depositBalanceKsh = depositValue;
+    }
+    if (body.rentBalanceKsh === undefined && body.utilityBalanceKsh === undefined && body.depositBalanceKsh === undefined) {
       deps.onError(new Error("Change rent or utilities owed before saving."), "Nothing changed.");
       return;
     }
@@ -485,6 +524,18 @@ export function createBalancesView(deps: BalancesViewDeps) {
               providerReference: reference || undefined
             })
           });
+        } else if (target === "deposit") {
+          await deps.requestJson(`/api/landlord/rent/${house}/payments?${query}`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              buildingId,
+              amountKsh: amount,
+              depositAmountKsh: amount,
+              provider,
+              providerReference: reference || undefined
+            })
+          });
         } else {
           const parts = splitUtilityPayment(amount, row.utilities);
           for (const [index, part] of parts.entries()) {
@@ -509,7 +560,7 @@ export function createBalancesView(deps: BalancesViewDeps) {
           }
         }
         openPanel = null;
-        deps.onStatus(`Recorded ${money(amount)} ${target === "rent" ? "rent" : "utility"} payment for house ${houseNumber}.`);
+        deps.onStatus(`Recorded ${money(amount)} ${target === "rent" ? "rent" : target === "deposit" ? "rent deposit" : "utility"} payment for house ${houseNumber}.`);
         deps.onSaved?.();
         await load();
       } catch (error) {
@@ -530,7 +581,7 @@ export function createBalancesView(deps: BalancesViewDeps) {
   balanceTypeButtons.forEach((button) => {
     button.addEventListener("click", () => {
       const next = button.dataset.balanceType;
-      balanceType = next === "rent" || next === "utilities" ? next : "both";
+      balanceType = next === "rent" || next === "utilities" || next === "deposit" ? next : "both";
       openPanel = null;
       render();
     });

@@ -14,6 +14,7 @@ const row = (houseNumber: string, overrides: Partial<BalanceRow> = {}): BalanceR
   residentPhone: "",
   hasActiveResident: true,
   rent: { balanceKsh: 0, monthlyRentKsh: 5000, dueDate: "2026-10-05T00:00:00.000Z", status: "clear" },
+  deposit: { balanceKsh: 0, requiredKsh: 0, paidKsh: 0 },
   utilities: { water: 0, electricity: 0, total: 0 },
   totalKsh: 0,
   lastAdjustment: null,

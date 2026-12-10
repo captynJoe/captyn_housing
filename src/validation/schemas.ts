@@ -1277,6 +1277,7 @@ export const landlordBalanceAdjustmentSchema = z
   .object({
     rentBalanceKsh: z.number().int().min(0).max(5_000_000).optional(),
     utilityBalanceKsh: z.number().int().min(0).max(5_000_000).optional(),
+    depositBalanceKsh: z.number().int().min(0).max(5_000_000).optional(),
     reason: z.string().trim().max(280).optional(),
     markChecked: z.boolean().optional()
   })
@@ -1284,12 +1285,13 @@ export const landlordBalanceAdjustmentSchema = z
     (value) =>
       value.rentBalanceKsh !== undefined ||
       value.utilityBalanceKsh !== undefined ||
+      value.depositBalanceKsh !== undefined ||
       value.markChecked === true,
     "Nothing to save."
   )
   .refine(
     (value) =>
-      (value.rentBalanceKsh === undefined && value.utilityBalanceKsh === undefined) ||
+      (value.rentBalanceKsh === undefined && value.utilityBalanceKsh === undefined && value.depositBalanceKsh === undefined) ||
       (value.reason ?? "").length >= 3,
     { message: "Give a short reason for the adjustment.", path: ["reason"] }
   );

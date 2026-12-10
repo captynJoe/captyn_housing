@@ -22013,7 +22013,7 @@ async function bootstrap() {
   const BALANCE_ADJUSTMENT_LOOKBACK_DAYS = 120;
 
   type BalanceAuditSummary = {
-    kind: "rent" | "utility";
+    kind: "rent" | "utility" | "deposit";
     previousKsh: number;
     newKsh: number;
     reason: string;
@@ -22066,7 +22066,7 @@ async function bootstrap() {
       if (!entry.lastAdjustment && row.action !== "balance.checked") {
         const meta = readBalanceAuditMetadata(row.metadata);
         entry.lastAdjustment = {
-          kind: row.action === "balance.utility.adjusted" ? "utility" : "rent",
+          kind: row.action === "balance.utility.adjusted" ? "utility" : row.action === "balance.deposit.adjusted" ? "deposit" : "rent",
           previousKsh: meta.previousKsh,
           newKsh: meta.newKsh,
           reason: meta.reason,
@@ -22093,6 +22093,9 @@ async function bootstrap() {
         houseNumber
       );
       const rentBalanceKsh = rent ? Math.max(0, Number(rent.balanceKsh ?? 0)) : 0;
+      const depositRequiredKsh = Math.max(0, Number(row.depositRequiredKsh ?? row.depositKsh ?? 0));
+      const depositPaidKsh = Math.max(0, Number(row.depositPaidKsh ?? 0));
+      const depositBalanceKsh = Math.max(0, depositRequiredKsh - depositPaidKsh);
       const audit = auditByHouse.get(houseNumber);
       return {
         houseNumber: row.houseNumber,
@@ -22108,8 +22111,13 @@ async function bootstrap() {
               status: rent.status
             }
           : null,
+        deposit: {
+          balanceKsh: depositBalanceKsh,
+          requiredKsh: depositRequiredKsh,
+          paidKsh: Math.min(depositRequiredKsh, depositPaidKsh)
+        },
         utilities,
-        totalKsh: rentBalanceKsh + utilities.total,
+        totalKsh: rentBalanceKsh + depositBalanceKsh + utilities.total,
         lastAdjustment: audit?.lastAdjustment ?? null,
         checkedAt: audit?.checkedAt ?? null
       };
@@ -22168,7 +22176,7 @@ async function bootstrap() {
         const parsed = landlordBalanceAdjustmentSchema.parse(req.body ?? {});
         const reason = (parsed.reason ?? "").trim();
         const actor = actorFromLandlordContext(context);
-        const changes: Array<{ kind: "rent" | "utility"; previousKsh: number; newKsh: number }> =
+        const changes: Array<{ kind: "rent" | "utility" | "deposit"; previousKsh: number; newKsh: number }> =
           [];
 
         if (parsed.rentBalanceKsh !== undefined) {
@@ -22222,12 +22230,38 @@ async function bootstrap() {
           }
         }
 
+        if (parsed.depositBalanceKsh !== undefined) {
+          if (!userAccountService) {
+            return res.status(503).json({ error: "Deposit balance adjustments need the tenant agreement database." });
+          }
+          const registryRow = (await buildLandlordUtilityRegistryRows(building.id, [houseNumber]))
+            .find((item) => normalizeHouseNumber(item.houseNumber) === houseNumber);
+          const requiredKsh = Math.max(0, Number(registryRow?.depositRequiredKsh ?? registryRow?.depositKsh ?? 0));
+          const paidKsh = Math.max(0, Number(registryRow?.depositPaidKsh ?? 0));
+          if (!registryRow?.hasActiveResident || requiredKsh <= 0) {
+            return res.status(409).json({ error: `Set up an agreed rent deposit for ${houseNumber} before adjusting its deposit balance.` });
+          }
+          if (parsed.depositBalanceKsh > requiredKsh) {
+            return res.status(400).json({ error: `Rent deposit balance for ${houseNumber} cannot exceed the agreed deposit of KSh ${requiredKsh.toLocaleString("en-US")}.` });
+          }
+          const previousKsh = Math.max(0, requiredKsh - paidKsh);
+          if (previousKsh !== parsed.depositBalanceKsh) {
+            const targetPaidKsh = requiredKsh - parsed.depositBalanceKsh;
+            await userAccountService.adjustActiveTenantDepositPaid({
+              buildingId: building.id,
+              houseNumber,
+              deltaKsh: targetPaidKsh - paidKsh
+            });
+            changes.push({ kind: "deposit", previousKsh, newKsh: parsed.depositBalanceKsh });
+          }
+        }
+
         for (const change of changes) {
           await recordRoomAccountAuditEvent({
             buildingId: building.id,
             houseNumber,
             action: `balance.${change.kind}.adjusted`,
-            summary: `${change.kind === "rent" ? "Rent" : "Utility"} balance manually adjusted from KSh ${change.previousKsh.toLocaleString("en-US")} to KSh ${change.newKsh.toLocaleString("en-US")}: ${reason}`,
+            summary: `${change.kind === "rent" ? "Rent" : change.kind === "deposit" ? "Rent deposit" : "Utility"} balance manually adjusted from KSh ${change.previousKsh.toLocaleString("en-US")} to KSh ${change.newKsh.toLocaleString("en-US")}: ${reason}`,
             actor,
             metadata: { ...change, reason }
           });
@@ -22246,7 +22280,7 @@ async function bootstrap() {
           await enqueueOwnerNotificationForManagementAction(context, {
             title: "Balance Adjusted",
             message: `${actor.name || "House manager"} adjusted ${changes
-              .map((item) => `${item.kind} KSh ${item.previousKsh} → ${item.newKsh}`)
+              .map((item) => `${item.kind === "deposit" ? "rent deposit" : item.kind} KSh ${item.previousKsh} → ${item.newKsh}`)
               .join(", ")} for ${building.name} ${houseNumber}: ${reason}`,
             level: "warning",
             action: "balance.adjusted",
@@ -22264,6 +22298,10 @@ async function bootstrap() {
           role: context.role
         });
       } catch (error) {
+        const depositError = mapDepositAllocationError(error);
+        if (depositError) {
+          return res.status(depositError.status).json({ error: depositError.message });
+        }
         const mapped = mapUtilityDomainError(error);
         if (mapped) {
           return res.status(mapped.status).json({ error: mapped.message });

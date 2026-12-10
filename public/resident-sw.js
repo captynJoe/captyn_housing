@@ -6,7 +6,7 @@ const APP_ASSETS = [
     RESIDENT_SHELL_URL,
     PROFILE_SHELL_URL,
     LANDLORD_SHELL_URL,
-    "/users.css?v=2501da8bb1",
+    "/users.css?v=c4b601bdc5",
     "/user.css?v=a915007ac6",
     "/landlord.css?v=49088e1e39",
     "/captyn-theme.css?v=d9fd4fe626",

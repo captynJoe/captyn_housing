@@ -59,6 +59,7 @@ import {
 } from "./services/meterReadingSchedule.js";
 import {
   RentLedgerService,
+  formatRentPaymentReceipt,
   type RentLatePenaltyPolicy,
   type RentLedgerPersistedState
 } from "./services/rentLedgerService.js";
@@ -3262,9 +3263,18 @@ async function bootstrap() {
   const rentPaymentBalanceMessage = (
     provider: string,
     amountKsh: number,
-    breakdown: ReturnType<RentLedgerService["getDueNowBreakdown"]>
-  ) =>
-    `${provider} payment KSh ${amountKsh.toLocaleString("en-US")} received. Current-month rent: KSh ${breakdown.currentMonthRentDueKsh.toLocaleString("en-US")}; posted late fee: KSh ${breakdown.lateFeeDueKsh.toLocaleString("en-US")}; earlier arrears: KSh ${breakdown.earlierArrearsKsh.toLocaleString("en-US")}; total due now: KSh ${breakdown.amountDueNowKsh.toLocaleString("en-US")}.`;
+    rentAmountKsh: number,
+    depositAmountKsh: number,
+    breakdown: ReturnType<RentLedgerService["getDueNowBreakdown"]>,
+    depositBalanceKsh?: number
+  ) => formatRentPaymentReceipt({
+    provider,
+    amountKsh,
+    rentAmountKsh,
+    depositAmountKsh,
+    rentDueNowKsh: breakdown.amountDueNowKsh,
+    depositBalanceKsh
+  });
   const rentLedgerService = new RentLedgerService();
   rentLedgerService.setLatePenaltyPolicyResolver(
     (buildingId, houseNumber) => {
@@ -6438,7 +6448,7 @@ async function bootstrap() {
         ?.slice(0, 24) || "there";
     const houseNumber = normalizeHouseNumber(String(input.houseNumber ?? "room"));
     const fullMessage = `Resident Account: Hi ${firstName}, billing is set up for house ${houseNumber}. Open ${input.residentUrl} and verify this phone to access your records.`;
-    if (fullMessage.length <= 160) {
+    if (fullMessage.length <= 320) {
       return fullMessage;
     }
 
@@ -11786,7 +11796,7 @@ async function bootstrap() {
       if (!currentTenancy || paidAtMs < currentTenancy.createdAt.getTime() ||
         (input.recipientUserId && currentTenancy.userId !== input.recipientUserId)) return;
       const composedBody = `${input.title}: ${input.body}`;
-      if (composedBody.length > 160) return;
+      if (composedBody.length > 320) return;
       messageDraftService.create({
         provider: smsNotificationService.getProvider(),
         source: "system",
@@ -11936,7 +11946,7 @@ async function bootstrap() {
       const body = parsed.message.trim();
       const title = parsed.title?.trim() || undefined;
       const composedBody = title ? `${title}: ${body}` : body;
-      if (composedBody.length > 160) return res.status(400).json({ error: "Title and message must fit within 160 characters." });
+      if (composedBody.length > 320) return res.status(400).json({ error: "Title and message must fit within 320 characters." });
       const recipient = recipients[0];
       const draft = messageDraftService.create({
         provider: smsNotificationService.getProvider(), source: "manual", category: "general",
@@ -11964,8 +11974,8 @@ async function bootstrap() {
       }
       const parsed = landlordMessageDraftUpdateSchema.parse(req.body ?? {});
       const title = parsed.title?.trim() || undefined;
-      if ((title ? `${title}: ${parsed.message}` : parsed.message).length > 160) {
-        return res.status(400).json({ error: "Title and message must fit within 160 characters." });
+      if ((title ? `${title}: ${parsed.message}` : parsed.message).length > 320) {
+        return res.status(400).json({ error: "Title and message must fit within 320 characters." });
       }
       const draft = messageDraftService.update(existing.id, { title, body: parsed.message });
       if (!draft) return res.status(404).json({ error: "Message draft not found." });
@@ -11992,7 +12002,7 @@ async function bootstrap() {
       const title = content.title?.trim() || undefined;
       const text = content.message.trim();
       const messageBody = title ? `${title}: ${text}` : text;
-      if (messageBody.length > 160) return res.status(400).json({ error: "Title and message must fit within 160 characters." });
+      if (messageBody.length > 320) return res.status(400).json({ error: "Title and message must fit within 320 characters." });
       if (draft.recipientKind !== "room" || !draft.houseNumber) {
         return res.status(400).json({ error: "This draft is not addressed to a single house." });
       }
@@ -16466,6 +16476,8 @@ async function bootstrap() {
             message: rentPaymentBalanceMessage(
               "M-PESA",
               outcome.event.amountKsh,
+              outcome.event.rentAmountKsh ?? outcome.event.amountKsh,
+              outcome.event.depositAmountKsh ?? 0,
               rentLedgerService.getDueNowBreakdown(session.buildingId, session.houseNumber)
             ),
             level: "success",
@@ -17244,6 +17256,8 @@ async function bootstrap() {
               message: rentPaymentBalanceMessage(
                 "M-PESA",
                 normalized.amountKsh,
+                outcome.event.rentAmountKsh ?? outcome.event.amountKsh,
+                outcome.event.depositAmountKsh ?? 0,
                 rentLedgerService.getDueNowBreakdown(notificationBuildingId, normalized.houseNumber)
               ),
               level: "success",
@@ -19734,11 +19748,21 @@ async function bootstrap() {
         userSupportService.enqueueSystemNotifications(buildingId, houseNumber, [
           {
             title: "Rent Payment Received",
-            message: `${rentPaymentBalanceMessage(
+            message: rentPaymentBalanceMessage(
               providerLabel,
+              outcome.event.amountKsh,
               outcome.event.rentAmountKsh ?? outcome.event.amountKsh,
-              rentLedgerService.getDueNowBreakdown(buildingId, houseNumber)
-            )} Deposit received: KSh ${(outcome.event.depositAmountKsh ?? 0).toLocaleString("en-US")}.`,
+              outcome.event.depositAmountKsh ?? 0,
+              rentLedgerService.getDueNowBreakdown(buildingId, houseNumber),
+              depositAgreementState?.agreement?.depositKsh == null
+                ? undefined
+                : Math.max(
+                    0,
+                    Number(depositAgreementState.agreement.depositKsh) -
+                      Number(depositAgreementState.agreement.depositPaidKsh ?? 0) -
+                      (outcome.created ? depositAmountKsh : 0)
+                  )
+            ),
             level: "success",
             source: "rent",
             dedupeKey: `rent-payment-${outcome.event.providerReference}`

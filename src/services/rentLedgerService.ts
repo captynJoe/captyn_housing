@@ -155,6 +155,22 @@ export interface RentDueNowBreakdown {
   isOverdue: boolean;
 }
 
+export function formatRentPaymentReceipt(input: {
+  provider: string;
+  amountKsh: number;
+  rentAmountKsh: number;
+  depositAmountKsh?: number;
+  rentDueNowKsh: number;
+  depositBalanceKsh?: number;
+}): string {
+  const money = (value: number) => Math.max(0, Math.round(Number(value) || 0)).toLocaleString("en-US");
+  const depositAmountKsh = Math.max(0, Math.round(Number(input.depositAmountKsh ?? 0)));
+  const depositBalance = input.depositBalanceKsh == null
+    ? ""
+    : ` Deposit balance KSh ${money(input.depositBalanceKsh)}.`;
+  return `${input.provider} received KSh ${money(input.amountKsh)} (rent KSh ${money(input.rentAmountKsh)}, deposit KSh ${money(depositAmountKsh)}). Rent due now KSh ${money(input.rentDueNowKsh)}.${depositBalance}`;
+}
+
 export interface RecordMpesaPaymentResult {
   event: RentPaymentEvent;
   applied: boolean;

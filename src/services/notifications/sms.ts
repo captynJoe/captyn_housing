@@ -86,7 +86,7 @@ function normalizeTimeoutMs(value: number | undefined): number {
 }
 
 function trimTalkSasaMessage(value: string): string {
-  return value.length > 160 ? value.slice(0, 157).trimEnd() + "..." : value;
+  return value.length > 320 ? value.slice(0, 317).trimEnd() + "..." : value;
 }
 
 export class SmsNotificationService {

@@ -262,7 +262,7 @@ export const landlordMessageSendSchema = z
     phoneNumber: z.preprocess(emptyStringToUndefined, kenyaPhoneSchema.optional()),
     phoneNumbers: z.array(kenyaPhoneSchema).max(3).optional(),
     title: z.preprocess(emptyStringToUndefined, nonEmptyString.max(48).optional()),
-    message: nonEmptyString.max(160)
+    message: nonEmptyString.max(320)
   })
   .superRefine((value, ctx) => {
     const phoneNumbers = value.phoneNumbers?.length
@@ -298,18 +298,18 @@ export const landlordMessageSendSchema = z
     const fullMessage = value.title
       ? `${value.title}: ${value.message}`
       : value.message;
-    if (fullMessage.length > 160) {
+    if (fullMessage.length > 320) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["message"],
-        message: "Title and message together must fit within 160 characters."
+        message: "Title and message together must fit within 320 characters."
       });
     }
   });
 
 export const landlordMessageDraftUpdateSchema = z.object({
   title: z.preprocess(emptyStringToUndefined, nonEmptyString.max(48).optional()),
-  message: nonEmptyString.max(160)
+  message: nonEmptyString.max(320)
 });
 
 export const landlordAutomaticMessageRulesUpdateSchema = z

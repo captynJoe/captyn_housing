@@ -2,11 +2,29 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   RENT_LEGACY_BUILDING_ID,
-  RentLedgerService
+  RentLedgerService,
+  formatRentPaymentReceipt
 } from "../src/services/rentLedgerService.js";
 
 const BUILDING_A = "CAPTYN001";
 const BUILDING_B = "CAPTYN002";
+
+test("formats concise rent and deposit receipts without hiding the payment split", () => {
+  const message = formatRentPaymentReceipt({
+    provider: "Cash",
+    amountKsh: 1000,
+    rentAmountKsh: 0,
+    depositAmountKsh: 1000,
+    rentDueNowKsh: 0,
+    depositBalanceKsh: 3000
+  });
+
+  assert.equal(
+    message,
+    "Cash received KSh 1,000 (rent KSh 0, deposit KSh 1,000). Rent due now KSh 0. Deposit balance KSh 3,000."
+  );
+  assert.ok(`Village Inn ${message} https://housing.captyn.shop`.length <= 160);
+});
 
 test("returns null for unconfigured building and house number", () => {
   const service = new RentLedgerService();

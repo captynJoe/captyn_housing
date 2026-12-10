@@ -68,7 +68,7 @@ test("TalkSasa SMS is disabled until proxy key and sender id are configured", as
   assert.equal(callCount, 0);
 });
 
-test("TalkSasa SMS trims messages to the documented single SMS length", async () => {
+test("TalkSasa SMS accepts messages up to the 320-character limit", async () => {
   const calls: Array<{ url: string; init: RequestInit }> = [];
   const fetchImpl: typeof fetch = async (input, init) => {
     calls.push({ url: String(input), init: init ?? {} });
@@ -83,12 +83,12 @@ test("TalkSasa SMS trims messages to the documented single SMS length", async ()
 
   await service.send({
     to: "+254712345678",
-    message: "A".repeat(220)
+    message: "A".repeat(400)
   });
 
   const body = JSON.parse(String(calls[0].init.body));
   assert.equal(body.recipient, "254712345678");
-  assert.equal(body.message.length, 160);
+  assert.equal(body.message.length, 320);
   assert.match(body.message, /\.\.\.$/);
 });
 

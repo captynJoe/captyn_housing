@@ -1738,9 +1738,9 @@ function updateMessageCharacterCount() {
   const title = String(messageTitleEl?.value ?? "").trim();
   const body = String(messageBodyEl?.value ?? "").trim();
   const length = title ? `${title}: ${body}`.length : body.length;
-  const overLimit = length > 160;
+  const overLimit = length > 320;
   const hasUnfilledFields = /\[[^\]]+\]/.test(`${title} ${body}`);
-  messageCharacterCountEl.textContent = `${length}/160${hasUnfilledFields ? " · Replace bracketed fields" : ""}`;
+  messageCharacterCountEl.textContent = `${length}/320${hasUnfilledFields ? " · Replace bracketed fields" : ""}`;
   messageCharacterCountEl.classList.toggle("is-over-limit", overLimit);
   if (messageSendBtnEl instanceof HTMLButtonElement) {
     const phoneScope = String(messageRecipientScopeEl?.value || "room") === "phone";
@@ -1776,7 +1776,7 @@ function renderMessageCenter() {
     const title = String(messageTitleEl?.value || "").trim();
     const body = String(messageBodyEl?.value || "").trim();
     const length = title ? `${title}: ${body}`.length : body.length;
-    messageSendBtnEl.disabled = !sms.enabled || state.buildings.length === 0 || !body || length > 160;
+    messageSendBtnEl.disabled = !sms.enabled || state.buildings.length === 0 || !body || length > 320;
     messageSendBtnEl.textContent = state.messageDraftId ? "Send Draft" : "Send SMS";
   }
   if (messageDraftBtnEl instanceof HTMLButtonElement) {
@@ -5608,8 +5608,8 @@ async function submitMessageCenter(event) {
     return;
   }
 
-  if (messageLength > 160) {
-    showError("Keep the title and message within 160 characters combined.");
+  if (messageLength > 320) {
+    showError("Keep the title and message within 320 characters combined.");
     return;
   }
 

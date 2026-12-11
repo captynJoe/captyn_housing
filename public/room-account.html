@@ -57,16 +57,15 @@
         <div class="panel-head">
           <div>
             <h2>Resident phone number</h2>
-            <p class="status-text">The main number is used to sign in and receive verification codes. Rent, payment, and utility messages can also go to up to two other numbers.</p>
+            <p class="status-text">Rent texts, notices and messages to this house also go to the other numbers.</p>
           </div>
         </div>
         <form id="room-resident-phone-form" class="room-management-form">
           <div class="room-management-fields">
             <label>Resident's main phone<input name="phoneNumber" type="tel" inputmode="tel" autocomplete="tel" placeholder="07... or +254..." required /></label>
-            <label>Additional message number 1<input name="additionalPhoneNumber" type="tel" inputmode="tel" autocomplete="off" placeholder="Parent, guardian, or other" /></label>
-            <label>Additional message number 2<input name="additionalPhoneNumber" type="tel" inputmode="tel" autocomplete="off" placeholder="Optional third recipient" /></label>
+            <label>Parent or guardian<input name="additionalPhoneNumber" type="tel" inputmode="tel" autocomplete="off" placeholder="07... or +254..." /></label>
+            <label>Another number<input name="additionalPhoneNumber" type="tel" inputmode="tel" autocomplete="off" placeholder="Optional" /></label>
           </div>
-          <p class="status-text">Messages go to the main number and any numbers entered here. Verification codes and password recovery go only to the resident's main number. Maximum 3 recipients total.</p>
           <p id="room-resident-phone-status" class="status-text" aria-live="polite"></p>
           <div class="action-row"><button id="room-resident-phone-submit" type="submit">Update resident number</button></div>
         </form>

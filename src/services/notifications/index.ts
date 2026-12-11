@@ -102,6 +102,15 @@ function classifySmsNotificationKind(
   return "general";
 }
 
+// A house's extra message numbers (a parent or guardian) get rent texts only:
+// reminders, overdue notices, late fees and rent receipts. Utility bills, meter
+// readings and everything else go to the tenant alone.
+export function reachesExtraMessageNumbers(
+  item: Pick<UserNotification, "source" | "dedupeKey">
+): boolean {
+  return classifyNotification(item) === "rent";
+}
+
 function isBillingNotification(item: Pick<UserNotification, "source" | "dedupeKey">): boolean {
   const category = classifyNotification(item);
   return category === "rent" || category === "utility";
@@ -308,7 +317,8 @@ export class NotificationDeliveryService {
       }
 
       const message = buildSmsBody(notification, recipient.buildingName);
-      const phoneNumbers = [...new Set([recipient.phoneNumber, ...(recipient.phoneNumbers ?? [])]
+      const extraNumbers = reachesExtraMessageNumbers(notification) ? recipient.phoneNumbers ?? [] : [];
+      const phoneNumbers = [...new Set([recipient.phoneNumber, ...extraNumbers]
         .map((phone) => String(phone ?? "").trim())
         .filter(Boolean))].slice(0, 3);
       for (const [index, phoneNumber] of phoneNumbers.entries()) {

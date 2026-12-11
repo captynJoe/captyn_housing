@@ -6535,8 +6535,7 @@ async function bootstrap() {
           select: {
             houseNumber: true
           }
-        },
-        agreement: { select: { messageRecipientPhones: true } }
+        }
       }
     });
 
@@ -6551,12 +6550,9 @@ async function bootstrap() {
         continue;
       }
 
-      const phones = [
-        normalizeKenyaPhone(row.user.phone ?? ""),
-        ...(Array.isArray(row.agreement?.messageRecipientPhones)
-          ? row.agreement.messageRecipientPhones.map((value) => normalizeKenyaPhone(String(value ?? "")))
-          : [])
-      ].filter(Boolean).slice(0, 3);
+      // Building-wide messages are for the people living there; a house's extra
+      // numbers only get messages sent to that house.
+      const phones = [normalizeKenyaPhone(row.user.phone ?? "")].filter(Boolean);
       for (const phone of new Set(phones)) {
         if (seen.has(phone)) continue;
         seen.add(phone);

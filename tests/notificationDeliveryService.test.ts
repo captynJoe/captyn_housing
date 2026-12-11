@@ -176,3 +176,31 @@ test("skips SMS when landlord automatic message rules disable the notification k
   assert.equal(ruleCalls[0].kind, "overdue_notice");
   assert.equal(smsCalls.length, 0);
 });
+
+test("extra message numbers get rent texts but not utility or other texts", async () => {
+  const smsCalls = [];
+  const preferences = new ResidentNotificationPreferenceService();
+  preferences.updateForUser("tenant-1", { smsEnabled: true, rentEnabled: true, utilityEnabled: true });
+  const service = new NotificationDeliveryService({
+    pushNotificationService: { isEnabled: () => false, notifyResidentScope: async () => {} },
+    smsNotificationService: { isEnabled: () => true, send: async (input) => { smsCalls.push(input); } },
+    residentNotificationPreferenceService: preferences,
+    resolveRecipient: async () => ({
+      userId: "tenant-1",
+      phoneNumber: "+254712345678",
+      phoneNumbers: ["+254712345678", "+254722000111"],
+      verificationStatus: "verified"
+    })
+  });
+  const base = { buildingId: "CAPTYN001", houseNumber: "A-1", level: "info", createdAt: new Date().toISOString() };
+
+  await service.deliverResidentNotifications([
+    { ...base, id: "r", title: "Rent Reminder", message: "Rent is due tomorrow.", source: "rent", dedupeKey: "rent-reminder-a1" },
+    { ...base, id: "u", title: "Water Bill", message: "Water bill KSh 400.", source: "system", dedupeKey: "utility-reminder-a1" },
+    { ...base, id: "m", title: "Meter Reading", message: "Reading recorded.", source: "system", dedupeKey: "utility-meter-reading-a1" }
+  ]);
+
+  const to = (number) => smsCalls.filter((call) => call.to === number).map((call) => call.tag);
+  assert.deepEqual(to("+254722000111"), ["rent-reminder-a1-2"]);
+  assert.equal(to("+254712345678").length, 3);
+});

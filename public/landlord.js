@@ -1,5 +1,6 @@
 import { initResponsiveTables } from "./mobile-table.js?v=3e39d752dc";
 import { askHouseBalanceDecision } from "./choice-dialog.js?v=51d74556a7";
+import { loadBuildingSetupStatus, startBuildingSetup } from "./landlord-setup.js?v=dc44be51f2";
 import { notifyError, notifyStatus } from "./notifications.js?v=62acc56b74";
 import { applyHouseSheetImport, buildXlsx, describeHouseSheetPlan, houseSheetRowsFromRegistry, houseSheetTable, parseHouseSheet, prepareHouseSheetImport, readSpreadsheet } from "./house-sheet.js?v=3b029b9a8a";
 import { createMeterReadingsView } from "./meter-readings.js?v=4568140d42";
@@ -762,6 +763,21 @@ function setBuildings(rows) {
         .filter(([key]) => Boolean(key)));
     renderBuildingRoomDrawerState();
     syncPaymentCorrectionBuildingOptions();
+    applyBuildingModulesUi();
+}
+function buildingHasModule(buildingId, key) {
+    return state.buildingById?.get(normalizeLookupBuildingId(buildingId))?.modules?.[key] !== false;
+}
+function anyBuildingHasModule(key) {
+    return state.buildings.length === 0 || state.buildings.some((item) => item?.modules?.[key] !== false);
+}
+function applyBuildingModulesUi() {
+    const expenses = anyBuildingHasModule("expenseTracking");
+    document.querySelector('[data-landlord-view="expenses"]')?.classList.toggle("module-off", !expenses);
+    document.getElementById("expenditure-form")?.classList.toggle("module-off", !expenses);
+    document.getElementById("caretaker-management-panel")?.classList.toggle("module-off", !anyBuildingHasModule("caretaker"));
+    document.getElementById("rent-payment-form")?.classList.toggle("module-off", !anyBuildingHasModule("manualRentPosting"));
+    document.getElementById("utility-payment-form")?.classList.toggle("module-off", !anyBuildingHasModule("manualUtilityPosting"));
 }
 function setPaymentAccess(rows) {
     state.paymentAccess = Array.isArray(rows) ? rows : [];
@@ -8579,7 +8595,7 @@ function renderResidentDrawer(resident) {
         ${canEditAgreement
         ? `<div class="action-row">
                 <button type="submit">Save Agreement &amp; Request Acknowledgment</button>
-                ${agreement?.status === "awaiting_resident" ? `<button type="button" class="ghost-btn" data-action="record-agreement-witness" data-building-id="${escapeHtml(resident.buildingId)}" data-house-number="${escapeHtml(resident.houseNumber)}">Record in-person acknowledgment</button>` : ""}
+                ${agreement?.status === "awaiting_resident" && buildingHasModule(resident.buildingId, "tenantAgreements") ? `<button type="button" class="ghost-btn" data-action="record-agreement-witness" data-building-id="${escapeHtml(resident.buildingId)}" data-house-number="${escapeHtml(resident.houseNumber)}">Record in-person acknowledgment</button>` : ""}
               </div>`
         : ""}
       </form>
@@ -11064,6 +11080,10 @@ openCreateBuildingDrawerButtons.forEach((button) => {
         return;
     }
     button.addEventListener("click", () => {
+        if (state.buildingSetupOwner) {
+            startBuildingSetup({ smsHeld: state.buildingSetupSmsHeld });
+            return;
+        }
         openCreateBuildingDrawer();
     });
 });
@@ -13958,6 +13978,13 @@ void (async () => {
     catch (_error) {
         renderGeneratedHousePreview([]);
     }
+    const buildingSetup = await loadBuildingSetupStatus();
+    if (buildingSetup?.needed) {
+        startBuildingSetup(buildingSetup);
+        return;
+    }
+    state.buildingSetupOwner = Boolean(buildingSetup?.owner);
+    state.buildingSetupSmsHeld = Boolean(buildingSetup?.smsHeld);
     await loadData();
     if (state.activeLandlordView === "settings") {
         syncSettingsBuildingOptions();

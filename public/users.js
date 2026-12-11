@@ -201,6 +201,12 @@ const DEFAULT_PAYMENT_ACCESS = Object.freeze({
     waterEnabled: true,
     electricityEnabled: true
 });
+const DEFAULT_BUILDING_MODULES = Object.freeze({
+    maintenance: true,
+    incidents: true,
+    manualRentPosting: true,
+    manualUtilityPosting: true
+});
 const DEFAULT_SMS_PREFERENCES = Object.freeze({
     smsEnabled: true,
     rentEnabled: true,
@@ -245,6 +251,7 @@ const state = {
     rentPayments: [],
     utilityPayments: [],
     paymentAccess: { ...DEFAULT_PAYMENT_ACCESS },
+    modules: { ...DEFAULT_BUILDING_MODULES },
     paymentInstructions: null,
     identityRequirement: null,
     residentToken: INITIAL_RESIDENT_STORAGE.token,
@@ -2200,6 +2207,33 @@ function syncReportTypeUi() {
         reportCaseReferenceEl.value = "";
     }
 }
+function limitSelectOptions(select, isAllowed) {
+    let firstAllowed = "";
+    for (const option of select.options) {
+        const allowed = Boolean(isAllowed(option.value));
+        option.hidden = !allowed;
+        option.disabled = !allowed;
+        if (allowed && !firstAllowed)
+            firstAllowed = option.value;
+    }
+    if (firstAllowed && select.selectedOptions[0]?.disabled)
+        select.value = firstAllowed;
+    return Boolean(firstAllowed);
+}
+function applyReportModulesUi() {
+    const canReport = limitSelectOptions(reportTypeEl, (value) => value === "stolen_item" ? state.modules.incidents : state.modules.maintenance);
+    reportFormEl?.classList.toggle("hidden", !canReport);
+    syncReportTypeUi();
+}
+function applyPaymentReportModulesUi() {
+    const canReportPayment = limitSelectOptions(residentPaymentReportTypeEl, (value) => value === "utilities" || value === "utility_deposit"
+        ? state.modules.manualUtilityPosting
+        : state.modules.manualRentPosting);
+    residentPaymentReportFormEl
+        .closest(".resident-payment-report-card")
+        ?.classList.toggle("hidden", !canReportPayment);
+    residentPaymentReportTypeEl.dispatchEvent(new Event("change"));
+}
 function resetReportForm() {
     reportTitleEl.value = "";
     reportDetailsEl.value = "";
@@ -2210,7 +2244,7 @@ function resetReportForm() {
     renderSelectedImagePreviews(reportAttachmentPreviewEl, [], {
         emptyText: "No photos selected."
     });
-    syncReportTypeUi();
+    applyReportModulesUi();
 }
 function setActiveResidentView(nextView, { scroll = false } = {}) {
     const requestedView = VALID_RESIDENT_VIEWS.has(nextView) ? nextView : "overview";
@@ -4081,6 +4115,9 @@ async function loadTenantData() {
             ...(data.paymentAccess ?? {})
         };
         applyPaymentAccessUi();
+        state.modules = { ...DEFAULT_BUILDING_MODULES, ...(data.modules ?? {}) };
+        applyReportModulesUi();
+        applyPaymentReportModulesUi();
         state.reports = data.reports ?? [];
         state.notifications = data.notifications ?? [];
         state.paymentInstructions = data.paymentInstructions ?? null;

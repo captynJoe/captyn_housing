@@ -315,7 +315,7 @@ function renderProfile(profile) {
             ? "I read the lease, and these details reflect my tenancy."
             : "I reviewed these details and they reflect my tenancy.";
     }
-    const acknowledgmentPending = agreement?.status === "awaiting_resident";
+    const acknowledgmentPending = profile.modules?.tenantAgreements !== false && agreement?.status === "awaiting_resident";
     agreementAcknowledgmentEl?.classList.toggle("hidden", !acknowledgmentPending);
     if (agreementAcknowledgmentCopyEl instanceof HTMLElement) {
         agreementAcknowledgmentCopyEl.textContent = acknowledgmentPending

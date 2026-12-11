@@ -1253,8 +1253,48 @@ async function loadBuildings() {
     syncAdminWifiBuildingOptions();
     await Promise.all([loadAdminBillingConsole(), loadAdminWifiDepartment()]);
 }
+const landlordSmsHoldsPanelEl = document.getElementById("landlord-sms-holds-panel");
+const landlordSmsHoldsBodyEl = document.getElementById("landlord-sms-holds-body");
+function renderLandlordSmsHolds(holds) {
+    if (!(landlordSmsHoldsBodyEl instanceof HTMLElement))
+        return;
+    landlordSmsHoldsPanelEl?.classList.toggle("hidden", holds.length === 0);
+    landlordSmsHoldsBodyEl.innerHTML = holds
+        .map((hold) => `<tr>
+        <td>${escapeHtml(formatDateTime(hold.heldAt))}</td>
+        <td>${escapeHtml(hold.fullName || "-")}</td>
+        <td>${escapeHtml(hold.phone || "-")}</td>
+        <td><button type="button" data-allow-landlord-sms="${escapeHtml(hold.userId)}">Allow SMS</button></td>
+      </tr>`)
+        .join("");
+}
+async function loadLandlordSmsHolds() {
+    try {
+        const payload = await requestJson("/api/admin/landlord-sms-holds");
+        renderLandlordSmsHolds(Array.isArray(payload.data) ? payload.data : []);
+    }
+    catch (_error) {
+        renderLandlordSmsHolds([]);
+    }
+}
+landlordSmsHoldsBodyEl?.addEventListener("click", (event) => {
+    const button = event.target instanceof Element ? event.target.closest("[data-allow-landlord-sms]") : null;
+    if (!(button instanceof HTMLButtonElement))
+        return;
+    const name = button.closest("tr")?.children[1]?.textContent ?? "this landlord";
+    if (!window.confirm(`Allow ${name} to send SMS?`))
+        return;
+    button.disabled = true;
+    void requestJson(`/api/admin/landlord-sms-holds/${encodeURIComponent(button.dataset.allowLandlordSms)}/release`, { method: "POST" })
+        .then(() => loadLandlordSmsHolds())
+        .catch((error) => {
+        button.disabled = false;
+        handleAdminError(error, "Unable to allow SMS.");
+    });
+});
 async function loadAdminData() {
     clearError();
+    void loadLandlordSmsHolds();
     try {
         await Promise.all([
             loadOverview(),
@@ -1755,7 +1795,8 @@ if (adminWifiEntitlementsBodyEl instanceof HTMLElement) {
             return;
         }
         const entitlementId = String(target.dataset.entitlementId || "").trim();
-        if (!entitlementId) {
+        const buildingId = getSelectedAdminWifiBuildingId();
+        if (!entitlementId || !buildingId) {
             return;
         }
         const shouldProceed = window.confirm("Revoke this Wi-Fi voucher? The customer will no longer be able to (re)authenticate. This does not force-disconnect an already-connected device.");
@@ -1766,7 +1807,7 @@ if (adminWifiEntitlementsBodyEl instanceof HTMLElement) {
         clearError();
         void (async () => {
             try {
-                await requestJson(`/api/admin/wifi/entitlements/${encodeURIComponent(entitlementId)}/revoke`, {
+                await requestJson(`/api/admin/buildings/${encodeURIComponent(buildingId)}/wifi/entitlements/${encodeURIComponent(entitlementId)}/revoke`, {
                     method: "POST",
                     headers: { "content-type": "application/json" },
                     body: JSON.stringify({ status: "revoked" })

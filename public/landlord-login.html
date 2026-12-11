@@ -196,6 +196,36 @@
         <p id="login-status" class="status-text">Session not established.</p>
       </section>
 
+      <section id="landlord-signup-panel" class="panel auth-panel hidden" style="grid-template-columns: 1fr; max-width: 700px; align-items: start;">
+        <form id="landlord-signup-form" class="package-card">
+          <h2 style="margin: 0;">New landlord?</h2>
+          <label>
+            Your name
+            <input id="landlord-signup-name" type="text" maxlength="120" autocomplete="name" required />
+          </label>
+          <label>
+            Phone
+            <input id="landlord-signup-phone" type="tel" maxlength="16" autocomplete="tel" placeholder="07XXXXXXXX" required />
+          </label>
+          <div id="landlord-signup-code-fields" class="hidden">
+            <label>
+              Code we texted you
+              <input id="landlord-signup-code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="6-digit code" />
+            </label>
+            <label>
+              Password
+              <input id="landlord-signup-password" type="password" minlength="8" maxlength="128" autocomplete="new-password" placeholder="At least 8 characters" />
+            </label>
+            <label>
+              Email (optional)
+              <input id="landlord-signup-email" type="email" maxlength="160" autocomplete="email" />
+            </label>
+          </div>
+          <button id="landlord-signup-btn" type="submit">Text me a code</button>
+          <section id="landlord-signup-error" class="error-box hidden inline-error-box" role="alert" aria-live="polite" tabindex="-1"></section>
+        </form>
+      </section>
+
       <section class="panel auth-panel" style="grid-template-columns: 1fr; max-width: 700px; align-items: start;">
         <form id="landlord-forgot-form" class="package-card">
           <h2 style="margin: 0;">Forgot Password</h2>

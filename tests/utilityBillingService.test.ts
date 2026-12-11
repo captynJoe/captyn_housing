@@ -1533,3 +1533,41 @@ test("does not invent combined charge for empty baseline rows without configured
   assert.equal(electricity.amountKsh, 0);
   assert.equal(electricity.balanceKsh, 0);
 });
+
+test("shows upcoming utility balances using each building's visible-days setting", () => {
+  const service = new UtilityBillingService();
+  const dueDate = new Date(Date.now() + 10 * 24 * 60 * 60 * 1000).toISOString();
+  for (const buildingId of [BUILDING_A, BUILDING_B]) {
+    service.createBill("water", buildingId, "C-1", {
+      billingMonth: "2026-12",
+      fixedChargeKsh: 400,
+      dueDate
+    });
+  }
+
+  service.setBalanceVisibleDays([{ buildingId: BUILDING_A, days: 14 }]);
+
+  assert.equal(service.listResidentVisibleBillsForHouse(BUILDING_A, "C-1").length, 1);
+  assert.equal(service.listResidentVisibleBillsForHouse(BUILDING_B, "C-1").length, 0);
+});
+
+test("recurring backfill waits for each building's visible-days window", () => {
+  const service = new UtilityBillingService();
+  const lastDue = new Date(Date.now() - 20 * 24 * 60 * 60 * 1000);
+  for (const buildingId of [BUILDING_A, BUILDING_B]) {
+    service.createBill("water", buildingId, "C-2", {
+      billingMonth: "2026-11",
+      fixedChargeKsh: 400,
+      dueDate: lastDue.toISOString()
+    });
+  }
+
+  // The next bill falls due in about 10 days: inside 14 days, outside the default 7.
+  service.setBalanceVisibleDays([{ buildingId: BUILDING_A, days: 14 }]);
+  const created = service.backfillRecurringBills({ utilityType: "water" });
+
+  assert.deepEqual(
+    created.map((item) => item.buildingId),
+    [BUILDING_A]
+  );
+});

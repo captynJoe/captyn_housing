@@ -8,7 +8,8 @@ import type {
 
 export type UtilityType = UtilityTypeInput;
 export const UTILITY_LEGACY_BUILDING_ID = "__LEGACY__";
-const UTILITY_BALANCE_VISIBILITY_WINDOW_DAYS = 7;
+// Days before the due date a bill's balance shows; each building can set its own.
+const DEFAULT_BALANCE_VISIBLE_DAYS = 7;
 type UtilityPaymentProvider = "mpesa" | "cash" | "bank" | "card" | "deposit_credit";
 type UtilityPaymentSource = "manual" | "resident" | "mpesa" | "settlement";
 type CollectionDestination = "building_account" | "agent";
@@ -503,6 +504,26 @@ export class UtilityBillingService {
   private readonly combinedChargeAmountsByBuilding = new Map<string, number>();
   private readonly combinedChargeAmountsByMonth = new Map<string, number>();
   private readonly combinedChargeAmountsByRoom = new Map<string, number>();
+  private readonly balanceVisibleDaysByBuilding = new Map<string, number>();
+
+  setBalanceVisibleDays(records: Array<{ buildingId: string; days: number }>): void {
+    this.balanceVisibleDaysByBuilding.clear();
+    for (const record of records) {
+      const days = Number(record.days);
+      if (!record.buildingId || !Number.isFinite(days)) continue;
+      this.balanceVisibleDaysByBuilding.set(
+        normalizeBuildingId(record.buildingId),
+        Math.min(60, Math.max(0, Math.round(days)))
+      );
+    }
+  }
+
+  private balanceVisibleDays(buildingId: string): number {
+    return (
+      this.balanceVisibleDaysByBuilding.get(normalizeBuildingId(buildingId)) ??
+      DEFAULT_BALANCE_VISIBLE_DAYS
+    );
+  }
 
   setCombinedChargeBuildingIds(buildingIds: string[]): void {
     this.combinedChargeBuildingIds = new Set(
@@ -1367,18 +1388,21 @@ export class UtilityBillingService {
     houseNumber?: string;
     visibleThroughDate?: string | Date;
   } = {}): UtilityBillSnapshot[] {
-    const defaultVisibleThrough = new Date(
-      Date.now() + UTILITY_BALANCE_VISIBILITY_WINDOW_DAYS * 24 * 60 * 60 * 1000
-    );
-    const visibleThroughDate =
+    // Without an explicit date, bills are created once they fall inside their
+    // building's balance-visible window.
+    const explicitVisibleThrough =
       options.visibleThroughDate instanceof Date
         ? options.visibleThroughDate
         : options.visibleThroughDate
           ? new Date(options.visibleThroughDate)
-          : defaultVisibleThrough;
-    const visibleThroughMs = Number.isNaN(visibleThroughDate.getTime())
-      ? defaultVisibleThrough.getTime()
-      : visibleThroughDate.getTime();
+          : null;
+    const explicitVisibleThroughMs =
+      explicitVisibleThrough && !Number.isNaN(explicitVisibleThrough.getTime())
+        ? explicitVisibleThrough.getTime()
+        : null;
+    const visibleThroughMsFor = (buildingId: string) =>
+      explicitVisibleThroughMs ??
+      Date.now() + this.balanceVisibleDays(buildingId) * 24 * 60 * 60 * 1000;
     const normalizedBuildingId = options.buildingId
       ? normalizeBuildingId(options.buildingId)
       : undefined;
@@ -1414,6 +1438,7 @@ export class UtilityBillingService {
         continue;
       }
 
+      const visibleThroughMs = visibleThroughMsFor(sample.buildingId);
       while (true) {
         const nextBillingMonth = shiftBillingMonthLabel(cursor.billingMonth, 1);
         const nextDueDate = shiftIsoDateByMonths(cursor.dueDate, 1);
@@ -2665,8 +2690,8 @@ export class UtilityBillingService {
     };
   }
 
-  private isBillBalanceVisible(record: Pick<UtilityBillRecord, "dueDate">): boolean {
-    const visibleAt = subtractUtcDays(record.dueDate, UTILITY_BALANCE_VISIBILITY_WINDOW_DAYS);
+  private isBillBalanceVisible(record: Pick<UtilityBillRecord, "dueDate" | "buildingId">): boolean {
+    const visibleAt = subtractUtcDays(record.dueDate, this.balanceVisibleDays(record.buildingId));
     if (!visibleAt) {
       return true;
     }

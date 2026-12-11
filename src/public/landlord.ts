@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { initResponsiveTables } from "./mobile-table.js";
 import { askHouseBalanceDecision } from "./choice-dialog.js";
+import { loadBuildingSetupStatus, startBuildingSetup } from "./landlord-setup.js";
 import { notifyError, notifyStatus } from "./notifications.js";
 import {
   applyHouseSheetImport,
@@ -987,6 +988,27 @@ function setBuildings(rows) {
   // Startup data can populate buildings without calling loadBuildings(). Keep
   // correction filters in sync on both startup and manual refresh paths.
   syncPaymentCorrectionBuildingOptions();
+  applyBuildingModulesUi();
+}
+
+function buildingHasModule(buildingId, key) {
+  return state.buildingById?.get(normalizeLookupBuildingId(buildingId))?.modules?.[key] !== false;
+}
+
+// A feature stays on screen while any of the landlord's buildings uses it; the
+// API refuses it for buildings that have it off.
+function anyBuildingHasModule(key) {
+  return state.buildings.length === 0 || state.buildings.some((item) => item?.modules?.[key] !== false);
+}
+
+// Uses its own class so it never un-hides something a role hides.
+function applyBuildingModulesUi() {
+  const expenses = anyBuildingHasModule("expenseTracking");
+  document.querySelector('[data-landlord-view="expenses"]')?.classList.toggle("module-off", !expenses);
+  document.getElementById("expenditure-form")?.classList.toggle("module-off", !expenses);
+  document.getElementById("caretaker-management-panel")?.classList.toggle("module-off", !anyBuildingHasModule("caretaker"));
+  document.getElementById("rent-payment-form")?.classList.toggle("module-off", !anyBuildingHasModule("manualRentPosting"));
+  document.getElementById("utility-payment-form")?.classList.toggle("module-off", !anyBuildingHasModule("manualUtilityPosting"));
 }
 
 function setPaymentAccess(rows) {
@@ -10335,7 +10357,7 @@ function renderResidentDrawer(resident) {
           canEditAgreement
             ? `<div class="action-row">
                 <button type="submit">Save Agreement &amp; Request Acknowledgment</button>
-                ${agreement?.status === "awaiting_resident" ? `<button type="button" class="ghost-btn" data-action="record-agreement-witness" data-building-id="${escapeHtml(resident.buildingId)}" data-house-number="${escapeHtml(resident.houseNumber)}">Record in-person acknowledgment</button>` : ""}
+                ${agreement?.status === "awaiting_resident" && buildingHasModule(resident.buildingId, "tenantAgreements") ? `<button type="button" class="ghost-btn" data-action="record-agreement-witness" data-building-id="${escapeHtml(resident.buildingId)}" data-house-number="${escapeHtml(resident.houseNumber)}">Record in-person acknowledgment</button>` : ""}
               </div>`
             : ""
         }
@@ -13189,6 +13211,11 @@ openCreateBuildingDrawerButtons.forEach((button) => {
     return;
   }
   button.addEventListener("click", () => {
+    // Owners add buildings through the same setup they started with.
+    if (state.buildingSetupOwner) {
+      startBuildingSetup({ smsHeld: state.buildingSetupSmsHeld });
+      return;
+    }
     openCreateBuildingDrawer();
   });
 });
@@ -16650,6 +16677,13 @@ void (async () => {
   } catch (_error) {
     renderGeneratedHousePreview([]);
   }
+  const buildingSetup = await loadBuildingSetupStatus();
+  if (buildingSetup?.needed) {
+    startBuildingSetup(buildingSetup);
+    return;
+  }
+  state.buildingSetupOwner = Boolean(buildingSetup?.owner);
+  state.buildingSetupSmsHeld = Boolean(buildingSetup?.smsHeld);
   await loadData();
   if (state.activeLandlordView === "settings") {
     syncSettingsBuildingOptions();

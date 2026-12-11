@@ -100,9 +100,16 @@ import {
 import {
   createCaptynWifiIntegrationServiceFromEnv
 } from "./services/captynWifiIntegrationService.js";
+import { isBuildingSetupInProgress, readBuildingSetup } from "./services/buildingSetup.js";
+import { LandlordSignupCodes } from "./services/landlordSignupCodes.js";
 import {
+  ALL_BUILDING_MODULES_ON,
+  BUILDING_MODULE_OFF_MESSAGES,
   BuildingConfigurationService,
   type BuildingConfigurationRecord,
+  type BuildingModuleKey,
+  type BuildingModules,
+  toBuildingModules,
   toPaymentAccessRecord
 } from "./services/buildingConfigurationService.js";
 import {
@@ -155,6 +162,10 @@ import {
   residentDebtCollectionSchema,
   depositRefundRecordSchema,
   createBuildingSchema,
+  landlordSetupBuildingSchema,
+  landlordSetupProgressSchema,
+  landlordSignupCodeSchema,
+  landlordSignupSchema,
   buildingMediaUpdateSchema,
   buildingDetailsUpdateSchema,
   deleteBuildingSchema,
@@ -249,7 +260,6 @@ const TERMINAL_MPESA_FAILURE_CODES = new Set([1, 17, 26, 1032, 1037, 2001]);
 const MPESA_VERIFY_RATE_WINDOW_MS = 60 * 1000;
 const MPESA_VERIFY_RATE_MAX_PER_ID = 80;
 const AUTH_ROUTE_RATE_WINDOW_MS = 10 * 60 * 1000;
-const RECURRING_UTILITY_VISIBILITY_WINDOW_DAYS = 7;
 const RESIDENT_ID_GRACE_PERIOD_HOURS = 48;
 const RESIDENT_ID_GRACE_PERIOD_MS =
   RESIDENT_ID_GRACE_PERIOD_HOURS * 60 * 60 * 1000;
@@ -393,6 +403,7 @@ const OWNER_NOTIFICATIONS_STATE_KEY = "owner_notifications_v1";
 const OUTBOUND_MESSAGES_STATE_KEY = "outbound_messages_v1";
 const MESSAGE_DRAFTS_STATE_KEY = "outbound_message_drafts_v1";
 const AUTOMATIC_MESSAGE_RULES_STATE_KEY = "automatic_message_rules_v1";
+const LANDLORD_SMS_HOLDS_STATE_KEY = "landlord_sms_holds_v1";
 const DEFAULT_ALLOWED_CORS_ORIGINS = ["https://housing.captyn.shop"];
 const STATE_CHANGING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const COOKIE_PROTECTED_PATH_PREFIXES = ["/api/auth/", "/api/user/", "/api/landlord/", "/api/admin/"];
@@ -410,7 +421,9 @@ const AUTH_RATE_LIMITED_PATHS = new Set([
   "/api/auth/resident/change-password",
   "/api/auth/account/change-password",
   "/api/auth/admin/login",
-  "/api/auth/landlord/login"
+  "/api/auth/landlord/login",
+  "/api/auth/landlord/signup/code",
+  "/api/auth/landlord/signup"
 ]);
 
 interface PendingRentStkRequest {
@@ -1534,6 +1547,65 @@ async function bootstrap() {
   >();
   const rentLatePenaltyPoliciesByBuilding = new Map<string, RentLatePenaltyPolicy>();
   const rentGraceOverridesByHouse = new Map<string, number>();
+  const buildingModulesById = new Map<string, BuildingModules>();
+  // Buildings still in first-run setup stay out of public lists and sign-ups.
+  const buildingsInSetup = new Set<string>();
+  const buildingOwnerById = new Map<string, string>();
+  // Landlords who signed up themselves. They send no SMS until an admin
+  // releases them.
+  const landlordSignups = new Map<
+    string,
+    { userId: string; fullName: string; phone: string; heldAt: string; releasedAt?: string }
+  >();
+  const isSmsHeldUser = (userId: string | undefined) =>
+    Boolean(userId && landlordSignups.get(userId) && !landlordSignups.get(userId)?.releasedAt);
+  const smsHeldMessage = `SMS starts once ${BRAND_NAME} confirms your account.`;
+  const smsHeldForBuilding = (buildingId: string | undefined) =>
+    isSmsHeldUser(buildingOwnerById.get(normalizeBuildingId(buildingId ?? "")));
+  const persistLandlordSmsHolds = async () => {
+    if (!repositoryContext.prisma) return;
+    const value = { holds: [...landlordSignups.values()] } as object;
+    await repositoryContext.prisma.appState.upsert({
+      where: { key: LANDLORD_SMS_HOLDS_STATE_KEY },
+      update: { value },
+      create: { key: LANDLORD_SMS_HOLDS_STATE_KEY, value }
+    });
+  };
+  const loadLandlordSmsHolds = async () => {
+    if (!repositoryContext.prisma) return;
+    const row = await repositoryContext.prisma.appState.findUnique({
+      where: { key: LANDLORD_SMS_HOLDS_STATE_KEY }
+    });
+    const holds = (row?.value as { holds?: unknown[] } | null)?.holds;
+    landlordSignups.clear();
+    for (const item of Array.isArray(holds) ? holds : []) {
+      const hold = item as Record<string, unknown>;
+      if (typeof hold.userId !== "string" || !hold.userId) continue;
+      landlordSignups.set(hold.userId, {
+        userId: hold.userId,
+        fullName: String(hold.fullName ?? ""),
+        phone: String(hold.phone ?? ""),
+        heldAt: String(hold.heldAt ?? ""),
+        releasedAt: typeof hold.releasedAt === "string" ? hold.releasedAt : undefined
+      });
+    }
+  };
+  const buildingModules = (buildingId: string): BuildingModules =>
+    buildingModulesById.get(normalizeBuildingId(buildingId)) ?? ALL_BUILDING_MODULES_ON;
+  const manualPostingModuleFor = (paymentType: string): BuildingModuleKey =>
+    paymentType === "utilities" || paymentType === "utility_deposit"
+      ? "manualUtilityPosting"
+      : "manualRentPosting";
+  // Sends a 403 and returns true when the building has this module switched off.
+  const rejectIfModuleOff = (
+    res: express.Response,
+    buildingId: string,
+    module: BuildingModuleKey
+  ): boolean => {
+    if (buildingModules(buildingId)[module]) return false;
+    res.status(403).json({ error: BUILDING_MODULE_OFF_MESSAGES[module] });
+    return true;
+  };
   const rentPolicyKey = (buildingId: string, houseNumber: string) =>
     `${normalizeBuildingId(buildingId)}:${normalizeHouseNumber(houseNumber)}`;
   const rentSchedulePolicyFor = (buildingId: string, houseNumber: string) => {
@@ -1888,7 +1960,12 @@ async function bootstrap() {
     const ids = new Set<string>();
     for (const [buildingId, bucket] of caretakerAccessByBuilding.entries()) {
       const record = bucket.get(userId);
-      if (record && record.active && record.passwordSetupComplete) {
+      if (
+        record &&
+        record.active &&
+        record.passwordSetupComplete &&
+        buildingModules(buildingId).caretaker
+      ) {
         ids.add(buildingId);
       }
     }
@@ -1981,7 +2058,9 @@ async function bootstrap() {
     const normalizedHouse = normalizeHouseNumber(input.houseNumber);
 
     const records = listActiveCaretakerRecordsForUser(resolved.user.id).filter(
-      (item) => !requestedBuildingId || item.buildingId === requestedBuildingId
+      (item) =>
+        (!requestedBuildingId || item.buildingId === requestedBuildingId) &&
+        buildingModules(item.buildingId).caretaker
     );
     if (records.length === 0) {
       return null;
@@ -3951,6 +4030,8 @@ async function bootstrap() {
       utilityFixedChargeDefaultsByBuilding.clear();
       rentLatePenaltyPoliciesByBuilding.clear();
       rentGraceOverridesByHouse.clear();
+      buildingModulesById.clear();
+      utilityBillingService.setBalanceVisibleDays([]);
       return;
     }
 
@@ -3977,7 +4058,19 @@ async function bootstrap() {
     utilityFixedChargeDefaultsByBuilding.clear();
     rentLatePenaltyPoliciesByBuilding.clear();
     rentGraceOverridesByHouse.clear();
+    buildingModulesById.clear();
+    buildingsInSetup.clear();
+    buildingOwnerById.clear();
+    for (const building of buildings) {
+      if (building.landlordUserId) {
+        buildingOwnerById.set(normalizeBuildingId(building.id), building.landlordUserId);
+      }
+    }
     for (const item of configs) {
+      buildingModulesById.set(normalizeBuildingId(item.buildingId), toBuildingModules(item));
+      if (isBuildingSetupInProgress(item.metadata)) {
+        buildingsInSetup.add(normalizeBuildingId(item.buildingId));
+      }
       syncUtilityPricingDefaultsForBuilding(item);
       rentLatePenaltyPoliciesByBuilding.set(normalizeBuildingId(item.buildingId), {
         enabled: Boolean(item.lateRentPenaltyEnabled),
@@ -4001,6 +4094,12 @@ async function bootstrap() {
       }
     }
 
+    utilityBillingService.setBalanceVisibleDays(
+      configs.map((item) => ({
+        buildingId: item.buildingId,
+        days: item.utilityBalanceVisibleDays
+      }))
+    );
     utilityBillingService.setCombinedChargeBuildingIds(
       configs
         .filter((item) => item.utilityBillingMode === "combined_charge")
@@ -4894,6 +4993,61 @@ async function bootstrap() {
     return listVisibleHouseNumbersForBuildings(buildings);
   };
 
+  // Accounts from public sign-up (and their staff) don't see or assign the
+  // platform's own M-PESA paybills; an admin connects those.
+  const isSignupManagedContext = async (context: {
+    role: string;
+    userSession: Awaited<ReturnType<typeof resolveOptionalUserSession>>;
+  }) => {
+    if (!context.userSession) return false;
+    if (landlordSignups.has(context.userSession.userId)) return true;
+    const visibleIds = await listVisibleBuildingIdsForLandlordContext(context);
+    return Boolean(
+      visibleIds &&
+        [...visibleIds].some((id) =>
+          landlordSignups.has(buildingOwnerById.get(normalizeBuildingId(id)) ?? "")
+        )
+    );
+  };
+
+  // Held landlords can't text anyone; an account whose buildings are all held
+  // can't text a bare phone number either.
+  const smsHeldForContext = async (
+    context: {
+      role: string;
+      userSession: Awaited<ReturnType<typeof resolveOptionalUserSession>>;
+    },
+    buildingId?: string
+  ) => {
+    if (isSmsHeldUser(context.userSession?.userId)) return true;
+    if (buildingId) return smsHeldForBuilding(buildingId);
+    const visibleIds = await listVisibleBuildingIdsForLandlordContext(context);
+    return Boolean(visibleIds && ![...visibleIds].some((id) => !smsHeldForBuilding(id)));
+  };
+
+  // House numbers repeat across buildings, so every house check also needs the
+  // building to be one this landlord can see.
+  const resolveLandlordHouseScope = async (
+    context: {
+      role: string;
+      userSession: Awaited<ReturnType<typeof resolveOptionalUserSession>>;
+    },
+    requestedBuildingId?: string
+  ) => {
+    const visibleIds = await listVisibleBuildingIdsForLandlordContext(context);
+    const houses = await listVisibleHouseNumbersForLandlordContext(context);
+    const canSeeBuilding = (buildingId: string | undefined) =>
+      !visibleIds ||
+      Boolean(
+        buildingId && (visibleIds.has(buildingId) || visibleIds.has(normalizeBuildingId(buildingId)))
+      );
+    return {
+      buildingAllowed: !requestedBuildingId || canSeeBuilding(requestedBuildingId),
+      canSeeHouse: (houseNumber: string) => houses.has(normalizeHouseNumber(houseNumber)),
+      canSee: (item: { buildingId?: string; houseNumber: string }) =>
+        canSeeBuilding(item.buildingId) && houses.has(normalizeHouseNumber(item.houseNumber))
+    };
+  };
   const requirePaymentChannelEnabled = (
     res: express.Response,
     session: { buildingId: string; houseNumber: string },
@@ -5249,6 +5403,9 @@ async function bootstrap() {
         if (balance > 0 && arrangement?.status === "active" && arrangement.promisedDate >= today) {
           return false;
         }
+      }
+      if (smsHeldForBuilding(notification.buildingId)) {
+        return false;
       }
       return automaticMessageRuleService.allows(notification.buildingId, kind);
     },
@@ -5909,6 +6066,7 @@ async function bootstrap() {
       .map((item) => ({
         wifiEnabled: buildingConfigById.get(item.id)?.wifiEnabled ?? false,
         wifiAccessMode: buildingConfigById.get(item.id)?.wifiAccessMode ?? "disabled",
+        modules: buildingModules(item.id),
         id: item.id,
         name: item.name,
         address: item.address,
@@ -7741,7 +7899,7 @@ async function bootstrap() {
             .listAllReports({
               limit: 300
             })
-            .filter((item) => !visibleBuildingIds.size || visibleBuildingIds.has(item.buildingId))
+            .filter((item) => visibleBuildingIds.has(item.buildingId))
         );
     const meterReadingRemindersPromise = quickStartup
       ? Promise.resolve()
@@ -7760,9 +7918,9 @@ async function bootstrap() {
       ]);
 
     const paymentAccess = await listPaymentAccessRowsForBuildings(buildings);
-    const paymentProfiles = paymentProfileService.listProfiles(
-      "/api/payments/mpesa/rent-callback"
-    );
+    const paymentProfiles = (await isSignupManagedContext(context))
+      ? []
+      : paymentProfileService.listProfiles("/api/payments/mpesa/rent-callback");
     const buildingPaymentProfiles = paymentProfileService
       .listAssignments(
         buildings.map((building) => building.id),
@@ -8064,12 +8222,7 @@ async function bootstrap() {
     } = {}
   ) => {
     await refreshRoomBillingHoldCache();
-    const createdBills = utilityBillingService.backfillRecurringBills({
-      ...scope,
-      visibleThroughDate: new Date(
-        Date.now() + RECURRING_UTILITY_VISIBILITY_WINDOW_DAYS * 24 * 60 * 60 * 1000
-      )
-    });
+    const createdBills = utilityBillingService.backfillRecurringBills(scope);
 
     if (createdBills.length === 0) {
       return [];
@@ -10236,6 +10389,12 @@ async function bootstrap() {
       }
 
       const parsed = residentPasswordSetupSchema.parse(req.body ?? {});
+      if (buildingsInSetup.has(normalizeBuildingId(parsed.buildingId))) {
+        return res.status(404).json({
+          error: "Building not found. Confirm building assignment with management."
+        });
+      }
+      if (rejectIfModuleOff(res, parsed.buildingId, "tenantApplications")) return;
       const application = await userAccountService.submitResidentSignupApplication(parsed);
       const expiresAtMs = new Date(application.session.expiresAt).getTime();
       const maxAgeMs = Math.max(0, expiresAtMs - Date.now());
@@ -10733,7 +10892,8 @@ async function bootstrap() {
           identityRequirement: buildResidentIdentityRequirement(
             session,
             data.agreement
-          )
+          ),
+          modules: buildingModules(session.buildingId)
         }
       });
     } catch (error) {
@@ -11399,6 +11559,152 @@ async function bootstrap() {
     return res.status(401).json({ error: "Landlord authentication required" });
   });
 
+  const landlordSignupCodes = new LandlordSignupCodes();
+  const landlordSignupEnabled = ["1", "true", "yes", "on"].includes(
+    String(process.env.HOUSING_LANDLORD_SIGNUP_ENABLED ?? "").trim().toLowerCase()
+  );
+
+  app.get("/api/auth/landlord/signup", (_req, res) => {
+    return res.json({ data: { enabled: landlordSignupEnabled } });
+  });
+
+  app.post("/api/auth/landlord/signup/code", async (req, res, next) => {
+    try {
+      if (!landlordSignupEnabled) {
+        return res.status(404).json({ error: "Sign-up is not open." });
+      }
+      if (!userAccountService || !repositoryContext.prisma) {
+        return res.status(503).json({ error: "Sign-up needs the database." });
+      }
+      if (!smsNotificationService.isEnabled()) {
+        return res.status(503).json({ error: "Sign-up is not available right now." });
+      }
+      const parsed = landlordSignupCodeSchema.parse(req.body ?? {});
+      const phone = normalizeKenyaPhone(parsed.phoneNumber);
+      const existing = await repositoryContext.prisma.housingUser.findUnique({
+        where: { phone },
+        select: { id: true }
+      });
+      if (existing) {
+        return res.status(409).json({ error: "This phone already has an account. Sign in instead." });
+      }
+      const issued = landlordSignupCodes.issue({ phone, fullName: parsed.fullName.trim() });
+      if (!issued.ok) {
+        return res.status(429).json({
+          error:
+            issued.reason === "too_soon"
+              ? `Wait ${issued.retryAfterSeconds} seconds before asking for another code.`
+              : "Too many codes for this phone. Try again later."
+        });
+      }
+      const tag = `landlord-signup-${issued.challenge.id}`;
+      try {
+        await smsNotificationService.send({
+          to: phone,
+          message: `${BRAND_NAME} sign-up code: ${issued.code}. It expires in 10 minutes. Do not share it.`,
+          tag
+        });
+      } catch (error) {
+        landlordSignupCodes.cancel(issued.challenge.id);
+        console.error("Landlord sign-up code SMS failed", error);
+        return res.status(502).json({ error: "We couldn't text that phone. Check the number and try again." });
+      }
+      return res.json({ data: { challengeId: issued.challenge.id, phoneMask: maskPhone(phone) } });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.post("/api/auth/landlord/signup", async (req, res, next) => {
+    try {
+      if (!landlordSignupEnabled) {
+        return res.status(404).json({ error: "Sign-up is not open." });
+      }
+      if (!userAccountService || !repositoryContext.prisma) {
+        return res.status(503).json({ error: "Sign-up needs the database." });
+      }
+      const parsed = landlordSignupSchema.parse(req.body ?? {});
+      const verified = landlordSignupCodes.verify(parsed.challengeId, parsed.code);
+      if (!verified.ok) {
+        return res.status(400).json({
+          error:
+            verified.reason === "wrong_code"
+              ? "That code is wrong."
+              : "That code has expired. Ask for a new one."
+        });
+      }
+      const { phone, fullName } = verified.challenge;
+      let user: Awaited<ReturnType<typeof userAccountService.registerLandlord>>;
+      try {
+        user = await userAccountService.registerLandlord({
+          fullName,
+          phone,
+          email: parsed.email,
+          password: parsed.password
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "";
+        if (message === "PHONE_ALREADY_EXISTS") {
+          return res.status(409).json({ error: "This phone already has an account. Sign in instead." });
+        }
+        if (message === "EMAIL_ALREADY_EXISTS") {
+          return res.status(409).json({ error: "That email already has an account." });
+        }
+        throw error;
+      }
+
+      landlordSignups.set(user.id, {
+        userId: user.id,
+        fullName: user.fullName,
+        phone: user.phone,
+        heldAt: new Date().toISOString()
+      });
+      await persistLandlordSmsHolds();
+      logHousingEvent("landlord.signed_up", { userId: user.id });
+
+      const session = await userAccountService.createSessionForUserId(user.id);
+      if (!session) {
+        return res.status(500).json({ error: "Your account was created. Sign in to continue." });
+      }
+      const maxAgeMs = Math.max(0, new Date(session.expiresAt).getTime() - Date.now());
+      res.cookie(userSessionCookieName, session.token, buildSessionCookieOptions(req, maxAgeMs));
+      return res.status(201).json({ data: { userId: user.id, role: session.role, redirect: "/landlord" } });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.get("/api/admin/landlord-sms-holds", async (req, res, next) => {
+    try {
+      const admin = getAdminSession(req, res, "admin");
+      if (!admin) return;
+      const data = [...landlordSignups.values()]
+        .filter((item) => !item.releasedAt)
+        .sort((a, b) => b.heldAt.localeCompare(a.heldAt));
+      return res.json({ data });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.post("/api/admin/landlord-sms-holds/:userId/release", async (req, res, next) => {
+    try {
+      const admin = getAdminSession(req, res, "admin");
+      if (!admin) return;
+      const userId = String(req.params.userId ?? "").trim();
+      const signup = landlordSignups.get(userId);
+      if (!signup || signup.releasedAt) {
+        return res.status(404).json({ error: "No SMS hold for that account." });
+      }
+      landlordSignups.set(userId, { ...signup, releasedAt: new Date().toISOString() });
+      await persistLandlordSmsHolds();
+      logHousingEvent("landlord.sms_released", { userId });
+      return res.json({ data: { userId } });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
   app.post("/api/auth/landlord/logout", (req, res) => {
     adminAuthService.revokeSession(readAdminSessionToken(req));
     res.clearCookie(adminSessionCookieName, clearSessionCookieOptions());
@@ -11407,7 +11713,9 @@ async function bootstrap() {
 
   app.get("/api/buildings", async (req, res, next) => {
     try {
-      const raw = await store.listBuildings();
+      const raw = (await store.listBuildings()).filter(
+        (building) => !buildingsInSetup.has(normalizeBuildingId(building.id))
+      );
       const buildings = raw.map((building) => ({
         id: building.id,
         name: building.name,
@@ -12006,6 +12314,9 @@ async function bootstrap() {
       if (!smsNotificationService.isEnabled()) return res.status(503).json({ error: "SMS is not set up yet." });
       const draft = messageDraftService.get(req.params.draftId ?? "");
       if (!draft) return res.status(404).json({ error: "Message draft not found." });
+      if (await smsHeldForContext(context, draft.buildingId || undefined)) {
+        return res.status(403).json({ error: smsHeldMessage });
+      }
       if (!draft.buildingId || !(await canManageBuildingFromLandlordContext(context, draft.buildingId))) {
         return res.status(403).json({ error: "Building access denied." });
       }
@@ -12094,6 +12405,9 @@ async function bootstrap() {
         if (!hasAccess) {
           return res.status(403).json({ error: "Building access denied" });
         }
+      }
+      if (await smsHeldForContext(context, buildingId || undefined)) {
+        return res.status(403).json({ error: smsHeldMessage });
       }
 
       let recipients: MessageCenterRecipient[] = [];
@@ -12448,6 +12762,127 @@ async function bootstrap() {
     }
   });
 
+  // First-run building setup. Only the owner account runs it.
+  const resolveSetupOwner = async (req: express.Request, res: express.Response) => {
+    const context = await resolveLandlordAccessContext(req, res);
+    if (!context) return null;
+    if (context.role !== "landlord" || !context.userSession) {
+      res.status(403).json({ error: "Only the building owner can set up a building." });
+      return null;
+    }
+    if (!buildingConfigurationService) {
+      res.status(503).json({ error: "Building setup needs the database." });
+      return null;
+    }
+    return { context, configurations: buildingConfigurationService };
+  };
+
+  app.get("/api/landlord/setup", async (req, res, next) => {
+    try {
+      const context = await resolveLandlordAccessContext(req, res);
+      if (!context) return;
+      if (context.role !== "landlord" || !context.userSession || !buildingConfigurationService) {
+        return res.json({ data: { needed: false } });
+      }
+      const buildings = await listVisibleBuildingsForLandlordContext(context);
+      const configs = await buildingConfigurationService.listForBuildings(buildings.map((item) => item.id));
+      const inSetup = configs.find((item) => isBuildingSetupInProgress(item.metadata));
+      const building = inSetup ? buildings.find((item) => item.id === inSetup.buildingId) : undefined;
+      const smsHeld = isSmsHeldUser(context.userSession.userId);
+      if (!building || !inSetup) {
+        // Only accounts made through sign-up start in setup with no building.
+        const signedUp = landlordSignups.has(context.userSession.userId);
+        return res.json({
+          data: { needed: signedUp && buildings.length === 0, owner: true, building: null, smsHeld }
+        });
+      }
+      return res.json({
+        data: {
+          needed: true,
+          owner: true,
+          smsHeld,
+          step: readBuildingSetup(inSetup.metadata)?.step ?? "charges",
+          building: {
+            id: building.id,
+            name: building.name,
+            address: building.address,
+            county: building.county,
+            houseNumbers: building.houseNumbers ?? []
+          },
+          configuration: inSetup,
+          paymentInstructions: paymentInstructionService.getForBuilding(building.id),
+          messageRules: automaticMessageRuleService.getForBuilding(building.id),
+          leaseDocument: await getBuildingLeaseDocument(building.id)
+        }
+      });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.post("/api/landlord/setup/buildings", async (req, res, next) => {
+    try {
+      const owner = await resolveSetupOwner(req, res);
+      if (!owner) return;
+      const parsed = landlordSetupBuildingSchema.parse(req.body ?? {});
+      const houseNumbers = [...new Set(parsed.houseNumbers.map((item) => normalizeHouseNumber(item)))].filter(Boolean);
+      if (houseNumbers.length === 0) {
+        return res.status(400).json({ error: "Add at least one house." });
+      }
+      const building = await store.createBuilding(
+        {
+          name: parsed.name,
+          address: parsed.address,
+          county: parsed.county,
+          cctvStatus: "none",
+          houseNumbers,
+          media: { imageUrls: [], videoUrls: [] }
+        },
+        { landlordUserId: owner.context.userSession!.userId }
+      );
+      await owner.configurations.ensureDefaultsForBuildings([building]);
+      await owner.configurations.updateSetup(
+        building.id,
+        { step: "charges" },
+        { role: owner.context.role, userId: owner.context.userId }
+      );
+      await syncDerivedBuildingConfigurationState();
+      logHousingEvent("building.setup_started", { buildingId: building.id, houses: houseNumbers.length });
+      return res.status(201).json({
+        data: {
+          id: building.id,
+          name: building.name,
+          address: building.address,
+          county: building.county,
+          houseNumbers: building.houseNumbers ?? houseNumbers
+        }
+      });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.put("/api/landlord/buildings/:buildingId/setup", async (req, res, next) => {
+    try {
+      const owner = await resolveSetupOwner(req, res);
+      if (!owner) return;
+      const buildingId = String(req.params.buildingId ?? "").trim();
+      if (!buildingId || !(await canManageBuildingFromLandlordContext(owner.context, buildingId))) {
+        return res.status(403).json({ error: "Building access denied" });
+      }
+      const parsed = landlordSetupProgressSchema.parse(req.body ?? {});
+      const data = await owner.configurations.updateSetup(buildingId, parsed, {
+        role: owner.context.role,
+        userId: owner.context.userId
+      });
+      await syncDerivedBuildingConfigurationState();
+      if (parsed.complete) logHousingEvent("building.setup_completed", { buildingId });
+      return res.json({ data: readBuildingSetup(data.metadata) });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
   app.get("/api/landlord/buildings", async (req, res, next) => {
     try {
       const context = await resolveLandlordAccessContext(req, res);
@@ -12574,9 +13009,9 @@ async function bootstrap() {
         );
       }
 
-      const profiles = paymentProfileService.listProfiles(
-        "/api/payments/mpesa/rent-callback"
-      );
+      const profiles = (await isSignupManagedContext(context))
+        ? []
+        : paymentProfileService.listProfiles("/api/payments/mpesa/rent-callback");
       const assignments = paymentProfileService
         .listAssignments(
           visibleBuildings.map((building) => building.id),
@@ -13006,6 +13441,7 @@ async function bootstrap() {
         }
 
         const parsed = reviewCaretakerAccessRequestSchema.parse(req.body ?? {});
+        if (parsed.action === "approve" && rejectIfModuleOff(res, building.id, "caretaker")) return;
         const targetUser = await repositoryContext.prisma.housingUser.findUnique({
           where: { id: existing.userId },
           select: {
@@ -13160,6 +13596,7 @@ async function bootstrap() {
         if (!hasAccess) {
           return res.status(403).json({ error: "Building access denied" });
         }
+        if (rejectIfModuleOff(res, building.id, "caretaker")) return;
 
         const canApproveCaretaker =
           context.role === "admin" ||
@@ -13491,6 +13928,11 @@ async function bootstrap() {
             error: "Caretaker accounts cannot change payment routing."
           });
         }
+        if (await isSignupManagedContext(context)) {
+          return res.status(403).json({
+            error: `Ask ${BRAND_NAME} to connect M-PESA payments for this building.`
+          });
+        }
 
         const buildingId = req.params.buildingId?.trim();
         const building = buildingId ? await store.getBuilding(buildingId) : null;
@@ -13666,6 +14108,7 @@ async function bootstrap() {
       }
 
       const parsed = tenantApplicationSchema.parse(req.body);
+      if (rejectIfModuleOff(res, parsed.buildingId, "tenantApplications")) return;
 
       try {
         const data = await userAccountService.createTenantApplication(session, parsed);
@@ -14338,6 +14781,7 @@ async function bootstrap() {
       if (!hasAccess) {
         return res.status(403).json({ error: "Building access denied" });
       }
+      if (rejectIfModuleOff(res, building.id, "expenseTracking")) return;
 
       const category = parsed.category;
       const landlordOnlyBuildingExpense = isLandlordOnlyBuildingExpenseCategory(category);
@@ -14425,6 +14869,7 @@ async function bootstrap() {
       if (!hasAccess) {
         return res.status(403).json({ error: "Building access denied" });
       }
+      if (rejectIfModuleOff(res, existing.buildingId, "expenseTracking")) return;
 
       buildingExpenditures.delete(expenditureId);
       agentDisbursements.delete(expenditureId);
@@ -14821,6 +15266,15 @@ async function bootstrap() {
       }
 
       const parsed = createUserReportSchema.parse(req.body);
+      if (
+        rejectIfModuleOff(
+          res,
+          session.buildingId,
+          parsed.type === "stolen_item" ? "incidents" : "maintenance"
+        )
+      ) {
+        return;
+      }
       const building = await store.getBuilding(session.buildingId);
 
       if (!building) {
@@ -15133,7 +15587,8 @@ async function bootstrap() {
           residentPaymentReports: [...residentPaymentReports.values()]
             .filter((item) => item.residentUserId === session.userId)
             .sort((a, b) => b.submittedAt.localeCompare(a.submittedAt)),
-          identityRequirement
+          identityRequirement,
+          modules: buildingModules(session.buildingId)
         },
         messages: {
           rentDue: rentDueMessage,
@@ -15363,6 +15818,7 @@ async function bootstrap() {
       if (context.role === "caretaker") return res.status(403).json({ error: "Caretaker accounts cannot issue formal move-out notices." });
       if (!repositoryContext.prisma) return res.status(503).json({ error: "Notices require the database." });
       if (!smsNotificationService.isEnabled()) return res.status(503).json({ error: "SMS is not set up yet." });
+      if (smsHeldForBuilding(String(req.params.buildingId ?? "").trim())) return res.status(403).json({ error: smsHeldMessage });
       const buildingId = String(req.params.buildingId ?? "").trim();
       const building = await store.getBuilding(buildingId);
       if (!building) return res.status(404).json({ error: "Building not found." });
@@ -15837,6 +16293,7 @@ async function bootstrap() {
 
       const parsed = residentPaymentReportSchema.parse(req.body);
       const paymentType = parsed.paymentType;
+      if (rejectIfModuleOff(res, session.buildingId, manualPostingModuleFor(paymentType))) return;
       const utilityType = paymentType === "utilities" ? parsed.utilityType : undefined;
       const amountKsh = parsed.amountKsh;
       const provider = parsed.provider;
@@ -19144,6 +19601,13 @@ async function bootstrap() {
         return res.status(400).json({ error: "Add a short reason so the resident knows what to correct." });
       }
 
+      if (
+        decision === "approve" &&
+        rejectIfModuleOff(res, report.buildingId, manualPostingModuleFor(report.paymentType))
+      ) {
+        return;
+      }
+
       let postedPaymentId: string | undefined;
       if (decision === "approve") {
         const reference = report.providerReference || `RESIDENT-${report.id}`;
@@ -19587,11 +20051,9 @@ async function bootstrap() {
         return;
       }
 
-      const visibleHouseNumbers = await listVisibleHouseNumbersForLandlordContext(
-        context
-      );
       const buildingId =
         typeof req.query.buildingId === "string" ? req.query.buildingId : undefined;
+      const scope = await resolveLandlordHouseScope(context, buildingId);
       const houseNumber =
         typeof req.query.houseNumber === "string"
           ? houseNumberQuerySchema.parse({
@@ -19599,7 +20061,7 @@ async function bootstrap() {
             }).houseNumber
           : undefined;
 
-      if (houseNumber && !visibleHouseNumbers.has(normalizeHouseNumber(houseNumber))) {
+      if (houseNumber && !scope.canSeeHouse(houseNumber)) {
         return res.status(403).json({ error: "House access denied" });
       }
 
@@ -19620,7 +20082,7 @@ async function bootstrap() {
           buildingId,
           houseNumber
         })
-        .filter((item) => visibleHouseNumbers.has(normalizeHouseNumber(item.houseNumber)))
+        .filter((item) => scope.canSee(item))
         .slice(0, limit);
 
       return res.json({ data, role: context.role });
@@ -19675,6 +20137,7 @@ async function bootstrap() {
       if (!hasAccess) {
         return res.status(403).json({ error: "Building access denied" });
       }
+      if (rejectIfModuleOff(res, buildingId, "manualRentPosting")) return;
 
       if (!rentLedgerService.getRentDue(buildingId, houseNumber) && userAccountService) {
         const agreementState = await userAccountService.getActiveTenantAgreement({
@@ -20231,6 +20694,7 @@ async function bootstrap() {
       if (!userAccountService) return res.status(503).json({ error: "Agreement service unavailable." });
       const session = await getResidentSession(req, res);
       if (!session) return;
+      if (rejectIfModuleOff(res, session.buildingId, "tenantAgreements")) return;
       if (req.body?.confirmed !== true) return res.status(400).json({ error: "Confirm that you reviewed the agreement terms." });
       const current = await userAccountService.getActiveTenantAgreement({ buildingId: session.buildingId, houseNumber: session.houseNumber });
       if (!current.resident || current.resident.userId !== session.userId) return res.status(403).json({ error: "Agreement access denied." });
@@ -20255,6 +20719,7 @@ async function bootstrap() {
         if (!context) return;
         if (context.role === "caretaker") return res.status(403).json({ error: "Caretaker access is read-only for tenant agreements." });
         if (!userAccountService) return res.status(503).json({ error: "Agreement service unavailable." });
+        if (rejectIfModuleOff(res, req.params.buildingId ?? "", "tenantAgreements")) return;
         if (req.body?.confirmed !== true) return res.status(400).json({ error: "Confirm the resident acknowledged these terms in person." });
         const building = await store.getBuilding(req.params.buildingId?.trim() ?? "");
         if (!building) return res.status(404).json({ error: "Building not found." });
@@ -20441,7 +20906,7 @@ async function bootstrap() {
         if (previousPaymentDueDay !== paymentDueDay) {
           if (!tenancy) {
             smsStatus = "no_resident";
-          } else if (!smsNotificationService.isEnabled()) {
+          } else if (!smsNotificationService.isEnabled() || smsHeldForBuilding(building.id)) {
             smsStatus = "not_configured";
           } else {
             const ordinal = paymentDueDay % 100 >= 11 && paymentDueDay % 100 <= 13
@@ -21151,7 +21616,7 @@ async function bootstrap() {
             senderId: smsNotificationService.getSenderId()
           };
 
-          if (smsNotificationService.isEnabled()) {
+          if (smsNotificationService.isEnabled() && !smsHeldForBuilding(building.id)) {
             const provider = smsNotificationService.getProvider();
             const smsBody = buildResidentOnboardingSms({
               tenantName: data.tenant.fullName,
@@ -22999,10 +23464,6 @@ async function bootstrap() {
         return;
       }
 
-      const visibleHouseNumbers = await listVisibleHouseNumbersForLandlordContext(
-        context
-      );
-
       const utilityType =
         typeof req.query.utilityType === "string"
           ? utilityTypeSchema.parse(req.query.utilityType)
@@ -23015,16 +23476,17 @@ async function bootstrap() {
           : undefined;
       const buildingId =
         typeof req.query.buildingId === "string" ? req.query.buildingId : undefined;
-
-      if (houseNumber && !visibleHouseNumbers.has(normalizeHouseNumber(houseNumber))) {
+      const scope = await resolveLandlordHouseScope(context, buildingId);
+      if (!scope.buildingAllowed) {
+        return res.status(403).json({ error: "Building access denied" });
+      }
+      if (houseNumber && !scope.canSeeHouse(houseNumber)) {
         return res.status(403).json({ error: "House access denied" });
       }
 
       const data = utilityBillingService
         .listMeters({ utilityType, buildingId, houseNumber })
-        .filter((item) =>
-          visibleHouseNumbers.has(normalizeHouseNumber(item.houseNumber))
-        );
+        .filter((item) => scope.canSee(item));
       return res.json({ data, role: context.role });
     } catch (error) {
       return next(error);
@@ -23040,13 +23502,26 @@ async function bootstrap() {
           return;
         }
 
-        const visibleHouseNumbers = await listVisibleHouseNumbersForLandlordContext(
-          context
-        );
         const utilityType = utilityTypeSchema.parse(req.params.utilityType);
         const { houseNumber } = houseNumberQuerySchema.parse({
           houseNumber: req.params.houseNumber
         });
+        const requestedBuildingId =
+          typeof req.body?.buildingId === "string"
+            ? req.body.buildingId
+            : typeof req.query.buildingId === "string"
+              ? req.query.buildingId
+              : "";
+        const requestedBuilding = requestedBuildingId.trim()
+          ? await store.getBuilding(requestedBuildingId)
+          : null;
+        if (
+          !requestedBuilding ||
+          !(await canManageBuildingFromLandlordContext(context, requestedBuilding.id))
+        ) {
+          return res.status(403).json({ error: "Building access denied" });
+        }
+        const visibleHouseNumbers = await listVisibleHouseNumbersForBuildings([requestedBuilding]);
         if (!visibleHouseNumbers.has(normalizeHouseNumber(houseNumber))) {
           return res.status(403).json({ error: "House access denied" });
         }
@@ -23081,13 +23556,26 @@ async function bootstrap() {
           return;
         }
 
-        const visibleHouseNumbers = await listVisibleHouseNumbersForLandlordContext(
-          context
-        );
         const utilityType = utilityTypeSchema.parse(req.params.utilityType);
         const { houseNumber } = houseNumberQuerySchema.parse({
           houseNumber: req.params.houseNumber
         });
+        const requestedBuildingId =
+          typeof req.body?.buildingId === "string"
+            ? req.body.buildingId
+            : typeof req.query.buildingId === "string"
+              ? req.query.buildingId
+              : "";
+        const requestedBuilding = requestedBuildingId.trim()
+          ? await store.getBuilding(requestedBuildingId)
+          : null;
+        if (
+          !requestedBuilding ||
+          !(await canManageBuildingFromLandlordContext(context, requestedBuilding.id))
+        ) {
+          return res.status(403).json({ error: "Building access denied" });
+        }
+        const visibleHouseNumbers = await listVisibleHouseNumbersForBuildings([requestedBuilding]);
         if (!visibleHouseNumbers.has(normalizeHouseNumber(houseNumber))) {
           return res.status(403).json({ error: "House access denied" });
         }
@@ -23167,10 +23655,6 @@ async function bootstrap() {
         return;
       }
 
-      const visibleHouseNumbers = await listVisibleHouseNumbersForLandlordContext(
-        context
-      );
-
       const utilityType =
         typeof req.query.utilityType === "string"
           ? utilityTypeSchema.parse(req.query.utilityType)
@@ -23187,7 +23671,11 @@ async function bootstrap() {
           : undefined;
       const buildingId =
         typeof req.query.buildingId === "string" ? req.query.buildingId : undefined;
-      if (houseNumber && !visibleHouseNumbers.has(normalizeHouseNumber(houseNumber))) {
+      const scope = await resolveLandlordHouseScope(context, buildingId);
+      if (!scope.buildingAllowed) {
+        return res.status(403).json({ error: "Building access denied" });
+      }
+      if (houseNumber && !scope.canSeeHouse(houseNumber)) {
         return res.status(403).json({ error: "House access denied" });
       }
 
@@ -23209,9 +23697,7 @@ async function bootstrap() {
         billingMonth,
         limit
       });
-      const filtered = data.filter((item) =>
-        visibleHouseNumbers.has(normalizeHouseNumber(item.houseNumber))
-      );
+      const filtered = data.filter((item) => scope.canSee(item));
 
       return res.json({ data: filtered, role: context.role });
     } catch (error) {
@@ -23226,10 +23712,6 @@ async function bootstrap() {
         return;
       }
 
-      const visibleHouseNumbers = await listVisibleHouseNumbersForLandlordContext(
-        context
-      );
-
       const utilityType =
         typeof req.query.utilityType === "string"
           ? utilityTypeSchema.parse(req.query.utilityType)
@@ -23242,7 +23724,11 @@ async function bootstrap() {
           : undefined;
       const buildingId =
         typeof req.query.buildingId === "string" ? req.query.buildingId : undefined;
-      if (houseNumber && !visibleHouseNumbers.has(normalizeHouseNumber(houseNumber))) {
+      const scope = await resolveLandlordHouseScope(context, buildingId);
+      if (!scope.buildingAllowed) {
+        return res.status(403).json({ error: "Building access denied" });
+      }
+      if (houseNumber && !scope.canSeeHouse(houseNumber)) {
         return res.status(403).json({ error: "House access denied" });
       }
 
@@ -23257,9 +23743,7 @@ async function bootstrap() {
         houseNumber,
         limit
       });
-      const filtered = data.filter((item) =>
-        visibleHouseNumbers.has(normalizeHouseNumber(item.houseNumber))
-      );
+      const filtered = data.filter((item) => scope.canSee(item));
 
       return res.json({ data: filtered, role: context.role });
     } catch (error) {
@@ -23298,6 +23782,7 @@ async function bootstrap() {
         if (!hasAccess) {
           return res.status(403).json({ error: "Building access denied" });
         }
+        if (rejectIfModuleOff(res, buildingId, "manualUtilityPosting")) return;
 
         const data = await recordResidentUtilityPaymentAndNotify(
           utilityType,
@@ -25255,6 +25740,7 @@ async function bootstrap() {
         }
       }
 
+      if (rejectIfModuleOff(res, req.params.buildingId, "incidents")) return;
       const parsed = createIncidentSchema.parse(req.body);
       const incident = await store.addIncident(req.params.buildingId, parsed);
 
@@ -25398,6 +25884,10 @@ async function bootstrap() {
       return res.status(500).json({ error: "Internal server error" });
     }
   );
+
+  await loadLandlordSmsHolds().catch((error) => {
+    console.error("Failed to load landlord SMS holds", error);
+  });
 
   const server = app.listen(port, () => {
     console.log(

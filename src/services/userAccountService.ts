@@ -1,4 +1,4 @@
-import { randomBytes, scryptSync, timingSafeEqual, createHash } from "node:crypto";
+import { randomBytes, randomUUID, scryptSync, timingSafeEqual, createHash } from "node:crypto";
 import type {
   LandlordAccessRequestStatus,
   Prisma,
@@ -376,6 +376,36 @@ export class UserAccountService {
       role: created.role,
       createdAt: created.createdAt.toISOString()
     };
+  }
+
+  // A landlord who signed up from the login page. The phone was confirmed by SMS
+  // code before this runs.
+  async registerLandlord(input: { fullName: string; phone: string; email?: string; password: string }) {
+    const phone = normalizeKenyaPhone(input.phone);
+    const email = input.email?.trim()
+      ? normalizeEmail(input.email)
+      : `landlord.${phone.replace(/\D/g, "")}.${randomUUID().slice(0, 8)}@landlord.${INTERNAL_EMAIL_DOMAIN}`;
+
+    const existing = await this.prisma.housingUser.findFirst({
+      where: { OR: [{ email }, { phone }] },
+      select: { email: true }
+    });
+    if (existing) {
+      throw new Error(existing.email === email ? "EMAIL_ALREADY_EXISTS" : "PHONE_ALREADY_EXISTS");
+    }
+
+    const created = await this.prisma.housingUser.create({
+      data: {
+        fullName: input.fullName.trim(),
+        email,
+        phone,
+        passwordHash: hashPassword(input.password),
+        role: "landlord",
+        status: "active"
+      },
+      select: { id: true, fullName: true, phone: true, createdAt: true }
+    });
+    return { ...created, createdAt: created.createdAt.toISOString() };
   }
 
   async listOwnerStaffUsers(ownerUserId?: string) {

@@ -5573,3 +5573,8 @@ body.landlord-caretaker-role [data-dashboard-action="add-tenant"] {
   margin: 0;
   font-weight: 600;
 }
+
+/* A building feature switched off in Setup. */
+.module-off {
+  display: none !important;
+}

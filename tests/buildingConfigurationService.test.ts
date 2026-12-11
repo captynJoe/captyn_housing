@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { PrismaClient } from "@prisma/client";
-import { BuildingConfigurationService } from "../src/services/buildingConfigurationService.js";
+import {
+  BUILDING_MODULE_OFF_MESSAGES,
+  BuildingConfigurationService,
+  type BuildingConfigurationRecord,
+  toBuildingModules
+} from "../src/services/buildingConfigurationService.js";
 
 test("syncLegacyPaymentAccess skips orphaned building records", async () => {
   const upsertCalls: string[] = [];
@@ -77,4 +82,29 @@ test("updateForBuilding clamps meterReadingDay into the 1-31 range, same as defa
     updateInputs.map((input) => input.meterReadingDay),
     [31, 1, 15, null]
   );
+});
+
+test("toBuildingModules maps each Setup switch", () => {
+  const modules = toBuildingModules({
+    tenantApplicationsEnabled: false,
+    tenantAgreementsEnabled: true,
+    maintenanceEnabled: false,
+    incidentsEnabled: true,
+    caretakerEnabled: false,
+    expenditureTrackingEnabled: true,
+    allowManualRentPosting: false,
+    allowManualUtilityPosting: true
+  } as BuildingConfigurationRecord);
+
+  assert.deepEqual(modules, {
+    tenantApplications: false,
+    tenantAgreements: true,
+    maintenance: false,
+    incidents: true,
+    caretaker: false,
+    expenseTracking: true,
+    manualRentPosting: false,
+    manualUtilityPosting: true
+  });
+  assert.deepEqual(Object.keys(BUILDING_MODULE_OFF_MESSAGES).sort(), Object.keys(modules).sort());
 });

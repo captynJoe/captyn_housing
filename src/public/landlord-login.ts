@@ -734,3 +734,83 @@ initPasswordVisibilityToggles();
 setManagerMode("");
 void loadCaretakerBuildings();
 void checkSession();
+
+// Sign-up: name and phone, then the texted code and a password. The account
+// opens straight into building setup.
+const signupPanelEl = document.getElementById("landlord-signup-panel");
+const signupFormEl = document.getElementById("landlord-signup-form");
+const signupNameEl = document.getElementById("landlord-signup-name");
+const signupPhoneEl = document.getElementById("landlord-signup-phone");
+const signupCodeFieldsEl = document.getElementById("landlord-signup-code-fields");
+const signupCodeEl = document.getElementById("landlord-signup-code");
+const signupPasswordEl = document.getElementById("landlord-signup-password");
+const signupEmailEl = document.getElementById("landlord-signup-email");
+const signupBtnEl = document.getElementById("landlord-signup-btn");
+const signupErrorEl = document.getElementById("landlord-signup-error");
+let signupChallengeId = "";
+
+function setSignupCodeStep(active) {
+  signupCodeFieldsEl?.classList.toggle("hidden", !active);
+  signupCodeEl.required = active;
+  signupPasswordEl.required = active;
+  signupNameEl.readOnly = active;
+  signupPhoneEl.readOnly = active;
+  signupBtnEl.textContent = active ? "Create account" : "Text me a code";
+}
+
+async function submitLandlordSignup(event) {
+  event.preventDefault();
+  clearPanelError(signupErrorEl);
+  signupBtnEl.disabled = true;
+  try {
+    if (!signupChallengeId) {
+      const payload = await requestJson("/api/auth/landlord/signup/code", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          fullName: signupNameEl.value.trim(),
+          phoneNumber: signupPhoneEl.value.trim()
+        })
+      });
+      signupChallengeId = payload.data?.challengeId ?? "";
+      setSignupCodeStep(Boolean(signupChallengeId));
+      setStatus(`Code sent to ${payload.data?.phoneMask ?? "your phone"}.`);
+      signupCodeEl.focus();
+      return;
+    }
+    const email = signupEmailEl.value.trim();
+    const payload = await requestJson("/api/auth/landlord/signup", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        challengeId: signupChallengeId,
+        code: signupCodeEl.value.trim(),
+        password: signupPasswordEl.value,
+        ...(email ? { email } : {})
+      })
+    });
+    window.location.assign(payload.data?.redirect ?? "/landlord");
+  } catch (error) {
+    // An expired or used-up code needs a fresh one.
+    if (error instanceof Error && /expired|new one/i.test(error.message)) {
+      signupChallengeId = "";
+      setSignupCodeStep(false);
+    }
+    showPanelError(signupErrorEl, error instanceof Error ? error.message : "Sign-up failed.", { reveal: true });
+  } finally {
+    signupBtnEl.disabled = false;
+  }
+}
+
+if (signupPanelEl && signupFormEl) {
+  signupFormEl.addEventListener("submit", (event) => {
+    void submitLandlordSignup(event);
+  });
+  void requestJson("/api/auth/landlord/signup", { cache: "no-store" })
+    .then((payload) => {
+      signupPanelEl.classList.toggle("hidden", !payload.data?.enabled);
+    })
+    .catch(() => {
+      signupPanelEl.classList.add("hidden");
+    });
+}

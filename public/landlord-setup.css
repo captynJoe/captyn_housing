@@ -1,0 +1,487 @@
+/* First-run building setup: one question per screen, big choice tiles. */
+
+.bs-shell {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  background: var(--captyn-canvas, #f1f7f3);
+  color: var(--captyn-ink, #0c1327);
+  font-family: var(--captyn-font-body, "Inter", system-ui, sans-serif);
+}
+
+body.bs-active {
+  overflow: hidden;
+}
+
+.bs-top {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px max(16px, calc((100% - 720px) / 2));
+  background: var(--captyn-canvas, #f1f7f3);
+}
+
+.bs-progress {
+  flex: 1;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--captyn-line, rgba(11, 46, 34, 0.14));
+  overflow: hidden;
+}
+
+.bs-progress-fill {
+  height: 100%;
+  width: 0;
+  border-radius: inherit;
+  background: var(--captyn-blue, #12915f);
+  transition: width 320ms ease;
+}
+
+.bs-count {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--captyn-muted, #616b85);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.bs-main {
+  flex: 1;
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 12px 16px 120px;
+  box-sizing: border-box;
+}
+
+.bs-step {
+  animation: bs-enter 260ms ease both;
+}
+
+.bs-step.is-back {
+  animation-name: bs-enter-back;
+}
+
+@keyframes bs-enter {
+  from { opacity: 0; transform: translateX(24px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes bs-enter-back {
+  from { opacity: 0; transform: translateX(-24px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bs-step { animation: none; }
+  .bs-progress-fill { transition: none; }
+}
+
+.bs-title {
+  margin: 18px 0 22px;
+  font-family: var(--captyn-font-display, "Manrope", system-ui, sans-serif);
+  font-size: clamp(1.6rem, 4.6vw, 2.3rem);
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  color: var(--captyn-ink-strong, #060a17);
+}
+
+.bs-section-label {
+  margin: 26px 0 10px;
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--captyn-ink, #0c1327);
+}
+
+.bs-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 12px;
+}
+
+.bs-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-height: 96px;
+  padding: 18px 18px 16px;
+  border: 2px solid var(--captyn-line, rgba(11, 46, 34, 0.14));
+  border-radius: 18px;
+  background: var(--captyn-panel-strong, #fff);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, transform 140ms ease, box-shadow 140ms ease;
+}
+
+.bs-tile:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--captyn-shadow, 0 16px 34px rgba(11, 46, 34, 0.14));
+}
+
+.bs-tile:focus-visible {
+  outline: 3px solid var(--captyn-blue, #12915f);
+  outline-offset: 2px;
+}
+
+.bs-tile[aria-pressed="true"] {
+  border-color: var(--captyn-blue, #12915f);
+  background: var(--captyn-blue-soft, #e2f5ec);
+}
+
+.bs-tile[aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--captyn-blue, #12915f)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12l5 5L20 7'/%3E%3C/svg%3E")
+    center / 14px no-repeat;
+  animation: bs-pop 180ms ease;
+}
+
+@keyframes bs-pop {
+  from { transform: scale(0.4); }
+  to { transform: scale(1); }
+}
+
+.bs-tile-title {
+  padding-right: 28px;
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+
+.bs-tile-detail {
+  font-size: 0.88rem;
+  color: var(--captyn-muted, #616b85);
+}
+
+.bs-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px;
+}
+
+.bs-field {
+  display: grid;
+  gap: 6px;
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+
+.bs-field input,
+.bs-field select,
+.bs-field textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 13px 14px;
+  border: 2px solid var(--captyn-line, rgba(11, 46, 34, 0.14));
+  border-radius: 14px;
+  background: var(--captyn-panel-strong, #fff);
+  color: var(--captyn-ink, #0c1327);
+  font: inherit;
+  font-weight: 500;
+  font-size: 1rem;
+}
+
+.bs-field textarea {
+  min-height: 110px;
+  resize: vertical;
+}
+
+.bs-field input:focus,
+.bs-field select:focus,
+.bs-field textarea:focus {
+  outline: none;
+  border-color: var(--captyn-blue, #12915f);
+}
+
+.bs-money {
+  position: relative;
+}
+
+.bs-money::before {
+  content: "KSh";
+  position: absolute;
+  left: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-weight: 700;
+  font-size: 0.9rem;
+  color: var(--captyn-muted, #616b85);
+  pointer-events: none;
+}
+
+.bs-money input {
+  padding-left: 54px;
+}
+
+.bs-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 8px;
+  max-width: 460px;
+}
+
+.bs-day {
+  aspect-ratio: 1;
+  border: 2px solid var(--captyn-line, rgba(11, 46, 34, 0.14));
+  border-radius: 12px;
+  background: var(--captyn-panel-strong, #fff);
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.bs-day[aria-pressed="true"] {
+  border-color: var(--captyn-blue, #12915f);
+  background: var(--captyn-blue, #12915f);
+  color: #fff;
+}
+
+.bs-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 2px solid var(--captyn-line, rgba(11, 46, 34, 0.14));
+  border-radius: 14px;
+  background: var(--captyn-panel-strong, #fff);
+  padding: 4px;
+}
+
+.bs-stepper button {
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--captyn-panel-soft, #f5faf7);
+  color: inherit;
+  font: inherit;
+  font-size: 1.3rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.bs-stepper output {
+  min-width: 64px;
+  text-align: center;
+  font-size: 1.15rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.bs-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.bs-chip {
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--captyn-panel-strong, #fff);
+  border: 1px solid var(--captyn-line, rgba(11, 46, 34, 0.14));
+  font-size: 0.88rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.bs-chip.is-more {
+  color: var(--captyn-muted, #616b85);
+}
+
+.bs-drop {
+  display: grid;
+  place-items: center;
+  gap: 8px;
+  min-height: 170px;
+  padding: 24px;
+  border: 2px dashed var(--captyn-line, rgba(11, 46, 34, 0.14));
+  border-radius: 20px;
+  background: var(--captyn-panel-strong, #fff);
+  text-align: center;
+  cursor: pointer;
+}
+
+.bs-drop.is-over,
+.bs-drop:focus-within {
+  border-color: var(--captyn-blue, #12915f);
+  background: var(--captyn-blue-soft, #e2f5ec);
+}
+
+.bs-drop strong {
+  font-size: 1.05rem;
+}
+
+.bs-drop input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.bs-note {
+  margin: 14px 0 0;
+  font-size: 0.9rem;
+  color: var(--captyn-muted, #616b85);
+}
+
+.bs-error {
+  margin: 16px 0 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--danger-bg, #fdecea);
+  color: var(--captyn-red, #c22b1f);
+  font-weight: 600;
+}
+
+.bs-summary {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+}
+
+.bs-summary div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--captyn-panel-strong, #fff);
+  border: 1px solid var(--captyn-line, rgba(11, 46, 34, 0.14));
+}
+
+.bs-summary dt {
+  color: var(--captyn-muted, #616b85);
+  font-weight: 600;
+}
+
+.bs-summary dd {
+  margin: 0;
+  font-weight: 700;
+  text-align: right;
+}
+
+.bs-actions {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px max(16px, calc((100% - 720px) / 2)) calc(14px + env(safe-area-inset-bottom));
+  background: var(--captyn-canvas, #f1f7f3);
+  border-top: 1px solid var(--captyn-line, rgba(11, 46, 34, 0.14));
+}
+
+.bs-actions button {
+  min-height: 52px;
+  padding: 0 26px;
+  border-radius: 14px;
+  font: inherit;
+  font-weight: 700;
+  font-size: 1rem;
+  cursor: pointer;
+}
+
+.bs-next {
+  margin-left: auto;
+  border: 0;
+  background: var(--captyn-blue, #12915f);
+  color: #fff;
+}
+
+.bs-next:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.bs-back {
+  border: 2px solid var(--captyn-line, rgba(11, 46, 34, 0.14));
+  background: transparent;
+  color: inherit;
+}
+
+.bs-skip {
+  border: 0;
+  background: transparent;
+  color: var(--captyn-muted, #616b85);
+  text-decoration: underline;
+}
+
+@media (max-width: 520px) {
+  .bs-tiles {
+    grid-template-columns: 1fr 1fr;
+  }
+  .bs-tile {
+    min-height: 84px;
+    padding: 14px;
+  }
+  .bs-actions button {
+    padding: 0 18px;
+  }
+}
+
+/* captyn-theme.css paints every button navy with !important; the wizard's
+   tiles, days and steppers need their own colours, picked or not. */
+.bs-shell .bs-tile,
+.bs-shell .bs-day,
+.bs-shell .bs-stepper button,
+.bs-shell .bs-back,
+.bs-shell .bs-skip {
+  background: var(--captyn-panel-strong, #fff) !important;
+  border-color: var(--captyn-line, rgba(11, 46, 34, 0.14)) !important;
+  color: var(--captyn-ink, #0c1327) !important;
+  box-shadow: none;
+}
+
+.bs-shell .bs-tile:hover,
+.bs-shell .bs-day:hover,
+.bs-shell .bs-back:hover {
+  background: var(--captyn-panel-strong, #fff) !important;
+  border-color: var(--captyn-blue, #12915f) !important;
+}
+
+.bs-shell .bs-stepper button {
+  background: var(--captyn-panel-soft, #f5faf7) !important;
+}
+
+.bs-shell .bs-skip {
+  background: transparent !important;
+  color: var(--captyn-muted, #616b85) !important;
+}
+
+.bs-shell .bs-tile[aria-pressed="true"],
+.bs-shell .bs-tile[aria-pressed="true"]:hover {
+  background: var(--captyn-blue-soft, #e2f5ec) !important;
+  border-color: var(--captyn-blue, #12915f) !important;
+}
+
+.bs-shell .bs-day[aria-pressed="true"],
+.bs-shell .bs-day[aria-pressed="true"]:hover,
+.bs-shell .bs-next,
+.bs-shell .bs-next:hover {
+  background: var(--captyn-blue, #12915f) !important;
+  border-color: var(--captyn-blue, #12915f) !important;
+  color: #fff !important;
+}
+
+.bs-shell .bs-tile:hover {
+  box-shadow: var(--captyn-shadow, 0 16px 34px rgba(11, 46, 34, 0.14));
+}

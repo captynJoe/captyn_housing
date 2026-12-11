@@ -8,6 +8,7 @@ import type {
 import type { Building } from "../domain/types.js";
 import type { LeaseDocument } from "./leaseDocument.js";
 import type { BuildingPaymentAccessRecord } from "./paymentAccessService.js";
+import { withBuildingSetup, type BuildingSetupStep } from "./buildingSetup.js";
 
 export type BuildingConfigurationRecord = {
   buildingId: string;
@@ -191,6 +192,56 @@ export function toPaymentAccessRecord(
     updatedByRole: value.updatedByRole,
     updatedByUserId: value.updatedByUserId,
     note: value.note
+  };
+}
+
+// Features a landlord can switch off per building. Every route that offers one
+// checks it, and the apps hide what is off.
+export type BuildingModuleKey =
+  | "tenantApplications"
+  | "tenantAgreements"
+  | "maintenance"
+  | "incidents"
+  | "caretaker"
+  | "expenseTracking"
+  | "manualRentPosting"
+  | "manualUtilityPosting";
+
+export type BuildingModules = Record<BuildingModuleKey, boolean>;
+
+// Buildings without a saved configuration keep everything on.
+export const ALL_BUILDING_MODULES_ON: BuildingModules = {
+  tenantApplications: true,
+  tenantAgreements: true,
+  maintenance: true,
+  incidents: true,
+  caretaker: true,
+  expenseTracking: true,
+  manualRentPosting: true,
+  manualUtilityPosting: true
+};
+
+export const BUILDING_MODULE_OFF_MESSAGES: Record<BuildingModuleKey, string> = {
+  tenantApplications: "This building isn't taking sign-ups. Ask management to add you.",
+  tenantAgreements: "Agreement acknowledgment is off for this building.",
+  maintenance: "Repair requests are off for this building.",
+  incidents: "Security reports are off for this building.",
+  caretaker: "Caretaker access is off for this building.",
+  expenseTracking: "Expense tracking is off for this building.",
+  manualRentPosting: "Recording rent payments by hand is off for this building.",
+  manualUtilityPosting: "Recording utility payments by hand is off for this building."
+};
+
+export function toBuildingModules(value: BuildingConfigurationRecord): BuildingModules {
+  return {
+    tenantApplications: value.tenantApplicationsEnabled,
+    tenantAgreements: value.tenantAgreementsEnabled,
+    maintenance: value.maintenanceEnabled,
+    incidents: value.incidentsEnabled,
+    caretaker: value.caretakerEnabled,
+    expenseTracking: value.expenditureTrackingEnabled,
+    manualRentPosting: value.allowManualRentPosting,
+    manualUtilityPosting: value.allowManualUtilityPosting
   };
 }
 
@@ -390,6 +441,35 @@ export class BuildingConfigurationService {
       }
     });
 
+    return mapConfig(row);
+  }
+
+  // Starts, moves on, or finishes the first-run setup for a building.
+  async updateSetup(
+    buildingId: string,
+    change: { step?: BuildingSetupStep; complete?: boolean },
+    actor?: UpdateActor
+  ): Promise<BuildingConfigurationRecord> {
+    const existing = await this.prisma.buildingConfiguration.findUnique({
+      where: { buildingId },
+      select: { metadata: true }
+    });
+    const metadata = withBuildingSetup(existing?.metadata, change) as Prisma.InputJsonValue;
+    const row = await this.prisma.buildingConfiguration.upsert({
+      where: { buildingId },
+      update: {
+        metadata,
+        updatedByRole: actor?.role ?? null,
+        updatedByUserId: actor?.userId ?? null
+      },
+      create: {
+        buildingId,
+        ...DEFAULT_CONFIG,
+        metadata,
+        updatedByRole: actor?.role ?? null,
+        updatedByUserId: actor?.userId ?? null
+      }
+    });
     return mapConfig(row);
   }
 

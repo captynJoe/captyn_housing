@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { BUILDING_SETUP_STEPS } from "../services/buildingSetup.js";
 
 export const cctvStatusSchema = z.enum(["none", "partial", "verified"]);
 export const incidentSeveritySchema = z.enum(["low", "medium", "high"]);
@@ -821,6 +822,30 @@ export const userRoleSchema = z.enum([
   "admin",
   "root_admin"
 ]);
+
+export const landlordSignupCodeSchema = z.object({
+  fullName: nonEmptyString.max(120),
+  phoneNumber: kenyaPhoneSchema
+});
+
+export const landlordSignupSchema = z.object({
+  challengeId: z.string().uuid(),
+  code: z.string().trim().regex(/^\d{6}$/, { message: "Enter the 6-digit code." }),
+  password: z.string().min(8, { message: "Use at least 8 characters." }).max(128),
+  email: z.string().trim().email().max(160).optional()
+});
+
+export const landlordSetupBuildingSchema = z.object({
+  name: nonEmptyString.max(120),
+  address: nonEmptyString.max(160),
+  county: nonEmptyString.max(60),
+  houseNumbers: z.array(nonEmptyString.max(24)).min(1).max(1000)
+});
+
+export const landlordSetupProgressSchema = z.object({
+  step: z.enum(BUILDING_SETUP_STEPS).optional(),
+  complete: z.literal(true).optional()
+});
 
 export const userRegisterSchema = z.object({
   fullName: nonEmptyString.max(120),

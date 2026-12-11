@@ -1273,6 +1273,13 @@ function renderManagementForms(payload) {
             if (input instanceof HTMLInputElement)
                 input.value = additionalPhones[index] ?? "";
         });
+        const roommatePhones = Array.isArray(room.roommatePhones)
+            ? room.roommatePhones.map((phone) => String(phone ?? "")).slice(0, 2)
+            : [];
+        roomResidentPhoneFormEl.querySelectorAll('input[name="roommatePhoneNumber"]').forEach((input, index) => {
+            if (input instanceof HTMLInputElement)
+                input.value = roommatePhones[index] ?? "";
+        });
         setFormControlsEnabled(roomResidentPhoneFormEl, canEditAgreement);
         if (roomResidentPhoneSubmitEl instanceof HTMLButtonElement) {
             roomResidentPhoneSubmitEl.disabled = !canEditAgreement || state.formSaving;
@@ -1883,13 +1890,17 @@ async function saveResidentPhone(event) {
         .map((value) => String(value ?? "").trim())
         .filter(Boolean)
         .slice(0, 2);
+    const roommatePhoneNumbers = formData.getAll("roommatePhoneNumber")
+        .map((value) => String(value ?? "").trim())
+        .filter(Boolean)
+        .slice(0, 2);
     if (!phoneNumber)
         return;
     setRoomFormsSaving(true);
     if (roomResidentPhoneStatusEl instanceof HTMLElement)
         roomResidentPhoneStatusEl.textContent = "Updating resident phone number…";
     try {
-        await requestJson(`/api/landlord/buildings/${encodeURIComponent(state.buildingId)}/houses/${encodeURIComponent(state.houseNumber)}/resident-phone`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ phoneNumber, additionalPhoneNumbers }) });
+        await requestJson(`/api/landlord/buildings/${encodeURIComponent(state.buildingId)}/houses/${encodeURIComponent(state.houseNumber)}/resident-phone`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ phoneNumber, additionalPhoneNumbers, roommatePhoneNumbers }) });
         if (roomResidentPhoneStatusEl instanceof HTMLElement)
             roomResidentPhoneStatusEl.textContent = "Phone recipients updated. If the main number changed, the resident must sign in again using the new number.";
         await loadRoomAccount();

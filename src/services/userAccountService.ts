@@ -226,6 +226,7 @@ type TenantAgreementRecord = Prisma.TenantAgreementGetPayload<{
     emergencyContactName: true;
     emergencyContactPhone: true;
     messageRecipientPhones: true;
+    roommatePhones: true;
     leaseStartDate: true;
     leaseEndDate: true;
     monthlyRentKsh: true;
@@ -292,6 +293,7 @@ function mapTenantAgreement(record: TenantAgreementRecord) {
     emergencyContactName: record.emergencyContactName ?? undefined,
     emergencyContactPhone: record.emergencyContactPhone ?? undefined,
     messageRecipientPhones: normalizeStringList(record.messageRecipientPhones).slice(0, 2),
+    roommatePhones: normalizeStringList(record.roommatePhones).slice(0, 2),
     leaseStartDate: toDateOnlyString(record.leaseStartDate),
     leaseEndDate: toDateOnlyString(record.leaseEndDate),
     monthlyRentKsh: record.monthlyRentKsh ?? undefined,
@@ -2631,6 +2633,7 @@ export class UserAccountService {
         emergencyContactName: true,
         emergencyContactPhone: true,
         messageRecipientPhones: true,
+        roommatePhones: true,
         leaseStartDate: true,
         leaseEndDate: true,
         monthlyRentKsh: true,
@@ -2669,13 +2672,20 @@ export class UserAccountService {
     houseNumber: string;
     phoneNumber: string;
     additionalPhoneNumbers?: string[];
+    roommatePhoneNumbers?: string[];
   }) {
     const houseNumber = normalizeHouseNumber(input.houseNumber);
     const phoneNumber = normalizeKenyaPhone(input.phoneNumber);
+    // Parent numbers get rent texts; roommates get what the tenant gets.
     const additionalPhoneNumbers = [...new Set(
       (input.additionalPhoneNumbers ?? [])
         .map(normalizeKenyaPhone)
         .filter((phone) => phone && phone !== phoneNumber)
+    )].slice(0, 2);
+    const roommatePhoneNumbers = [...new Set(
+      (input.roommatePhoneNumbers ?? [])
+        .map(normalizeKenyaPhone)
+        .filter((phone) => phone && phone !== phoneNumber && !additionalPhoneNumbers.includes(phone))
     )].slice(0, 2);
     return this.prisma.$transaction(async (tx) => {
       const tenancy = await tx.tenancy.findFirst({
@@ -2708,16 +2718,17 @@ export class UserAccountService {
         where: { tenancyId: tenancy.id },
         select: { id: true }
       });
-      if (currentAgreement || additionalPhoneNumbers.length > 0) {
+      if (currentAgreement || additionalPhoneNumbers.length > 0 || roommatePhoneNumbers.length > 0) {
         await tx.tenantAgreement.upsert({
           where: { tenancyId: tenancy.id },
-          update: { messageRecipientPhones: additionalPhoneNumbers },
+          update: { messageRecipientPhones: additionalPhoneNumbers, roommatePhones: roommatePhoneNumbers },
           create: {
             tenancyId: tenancy.id,
             buildingId: input.buildingId,
             houseNumber,
             residentUserId: tenancy.userId,
             messageRecipientPhones: additionalPhoneNumbers,
+            roommatePhones: roommatePhoneNumbers,
             status: "not_requested"
           }
         });
@@ -2731,7 +2742,8 @@ export class UserAccountService {
         userId: updated.id,
         phoneNumber: updated.phone,
         phoneChanged,
-        messageRecipientPhones: additionalPhoneNumbers
+        messageRecipientPhones: additionalPhoneNumbers,
+        roommatePhones: roommatePhoneNumbers
       };
     });
   }
@@ -2861,6 +2873,7 @@ export class UserAccountService {
         paymentDueDay: true,
         specialTerms: true,
         messageRecipientPhones: true,
+        roommatePhones: true,
         status: true
       }
     });
@@ -2885,6 +2898,7 @@ export class UserAccountService {
       emergencyContactPhone:
         normalizeOptionalText(input.payload.emergencyContactPhone) ?? null,
       messageRecipientPhones: normalizeStringList(existingAgreement?.messageRecipientPhones).slice(0, 2),
+      roommatePhones: normalizeStringList(existingAgreement?.roommatePhones).slice(0, 2),
       leaseStartDate: input.payload.leaseStartDate
         ? new Date(`${input.payload.leaseStartDate}T00:00:00.000Z`)
         : null,
@@ -2961,6 +2975,7 @@ export class UserAccountService {
         emergencyContactName: true,
         emergencyContactPhone: true,
         messageRecipientPhones: true,
+        roommatePhones: true,
         leaseStartDate: true,
         leaseEndDate: true,
         monthlyRentKsh: true,

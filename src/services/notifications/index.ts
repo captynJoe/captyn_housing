@@ -16,6 +16,7 @@ interface ResidentNotificationRecipient {
   userId: string;
   phoneNumber?: string;
   phoneNumbers?: string[];
+  roommatePhoneNumbers?: string[];
   buildingName?: string;
   verificationStatus?: ResidentVerificationStatus;
 }
@@ -102,10 +103,10 @@ function classifySmsNotificationKind(
   return "general";
 }
 
-// A house's extra message numbers (a parent or guardian) get rent texts only:
-// reminders, overdue notices, late fees and rent receipts. Utility bills, meter
-// readings and everything else go to the tenant alone.
-export function reachesExtraMessageNumbers(
+// A house's parent or guardian number gets rent texts only: reminders, overdue
+// notices, late fees and rent receipts. Roommates live there, so they get every
+// text the tenant gets.
+export function reachesParentNumbers(
   item: Pick<UserNotification, "source" | "dedupeKey">
 ): boolean {
   return classifyNotification(item) === "rent";
@@ -155,7 +156,13 @@ function buildSmsBody(notification: UserNotification, buildingName?: string): st
   const message = String(notification.message ?? "").replace(/\s+/g, " ").trim();
   const body = [heading, message].filter(Boolean).join(" ");
   const dedupeKey = String(notification.dedupeKey ?? "");
-  const maxSmsLength = dedupeKey.startsWith("rent-reminder-overdue-") || dedupeKey.startsWith("rent-promise-due-")
+  // Overdue notices and payment receipts may run to two SMS so the amounts
+  // (including the rent, utilities and total due) are never cut off.
+  const maxSmsLength = dedupeKey.startsWith("rent-reminder-overdue-") ||
+    dedupeKey.startsWith("rent-promise-due-") ||
+    dedupeKey.startsWith("rent-payment-") ||
+    dedupeKey.startsWith("utility-payment-") ||
+    dedupeKey.startsWith("resident-payment-report-")
     ? RESIDENT_CONCATENATED_SMS_MAX_LENGTH
     : RESIDENT_SMS_MAX_LENGTH;
   const maxBodyLength = maxSmsLength - RESIDENT_PORTAL_SUFFIX.length;
@@ -317,10 +324,13 @@ export class NotificationDeliveryService {
       }
 
       const message = buildSmsBody(notification, recipient.buildingName);
-      const extraNumbers = reachesExtraMessageNumbers(notification) ? recipient.phoneNumbers ?? [] : [];
+      const extraNumbers = [
+        ...(reachesParentNumbers(notification) ? recipient.phoneNumbers ?? [] : []),
+        ...(recipient.roommatePhoneNumbers ?? [])
+      ];
       const phoneNumbers = [...new Set([recipient.phoneNumber, ...extraNumbers]
         .map((phone) => String(phone ?? "").trim())
-        .filter(Boolean))].slice(0, 3);
+        .filter(Boolean))].slice(0, 5);
       for (const [index, phoneNumber] of phoneNumbers.entries()) {
         const tag = notification.dedupeKey
           ? `${notification.dedupeKey}-${index + 1}`

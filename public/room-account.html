@@ -57,14 +57,14 @@
         <div class="panel-head">
           <div>
             <h2>Resident phone number</h2>
-            <p class="status-text">Rent texts, notices and messages to this house also go to the other numbers.</p>
+            <p class="status-text">A roommate gets every text the tenant gets. A parent gets rent texts, notices and messages to this house.</p>
           </div>
         </div>
         <form id="room-resident-phone-form" class="room-management-form">
           <div class="room-management-fields">
             <label>Resident's main phone<input name="phoneNumber" type="tel" inputmode="tel" autocomplete="tel" placeholder="07... or +254..." required /></label>
             <label>Parent or guardian<input name="additionalPhoneNumber" type="tel" inputmode="tel" autocomplete="off" placeholder="07... or +254..." /></label>
-            <label>Another number<input name="additionalPhoneNumber" type="tel" inputmode="tel" autocomplete="off" placeholder="Optional" /></label>
+            <label>Roommate<input name="roommatePhoneNumber" type="tel" inputmode="tel" autocomplete="off" placeholder="07... or +254..." /></label>
           </div>
           <p id="room-resident-phone-status" class="status-text" aria-live="polite"></p>
           <div class="action-row"><button id="room-resident-phone-submit" type="submit">Update resident number</button></div>

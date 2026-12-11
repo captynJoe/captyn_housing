@@ -1006,7 +1006,8 @@ export const tenantAgreementUpsertSchema = z
 
 export const landlordResidentPhoneUpdateSchema = z.object({
   phoneNumber: kenyaPhoneSchema,
-  additionalPhoneNumbers: z.array(kenyaPhoneSchema).max(2).optional().default([])
+  additionalPhoneNumbers: z.array(kenyaPhoneSchema).max(2).optional().default([]),
+  roommatePhoneNumbers: z.array(kenyaPhoneSchema).max(2).optional().default([])
 });
 
 export const landlordHousePaymentDayUpdateSchema = z.object({

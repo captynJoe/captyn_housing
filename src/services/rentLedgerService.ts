@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { formatDueNowSummary } from "./paymentReceipt.js";
 import { rentMonthFigures, type RentBalanceSet } from "./rentMonth.js";
 import {
   DEFAULT_RENT_SCHEDULE_POLICY,
@@ -161,14 +162,25 @@ export function formatRentPaymentReceipt(input: {
   rentAmountKsh: number;
   depositAmountKsh?: number;
   rentDueNowKsh: number;
+  // Left out when the building doesn't bill utilities.
+  utilitiesDueKsh?: number | null;
   depositBalanceKsh?: number;
 }): string {
   const money = (value: number) => Math.max(0, Math.round(Number(value) || 0)).toLocaleString("en-US");
   const depositAmountKsh = Math.max(0, Math.round(Number(input.depositAmountKsh ?? 0)));
+  const amountKsh = Math.max(0, Math.round(Number(input.amountKsh) || 0));
+  const rentAmountKsh = Math.max(0, Math.round(Number(input.rentAmountKsh) || 0));
+  const split = depositAmountKsh === 0 && rentAmountKsh === amountKsh
+    ? " for rent"
+    : ` (rent KSh ${money(rentAmountKsh)}, deposit KSh ${money(depositAmountKsh)})`;
   const depositBalance = input.depositBalanceKsh == null
     ? ""
     : ` Deposit balance KSh ${money(input.depositBalanceKsh)}.`;
-  return `${input.provider} received KSh ${money(input.amountKsh)} (rent KSh ${money(input.rentAmountKsh)}, deposit KSh ${money(depositAmountKsh)}). Rent due now KSh ${money(input.rentDueNowKsh)}.${depositBalance}`;
+  const due = formatDueNowSummary({
+    rentDueKsh: input.rentDueNowKsh,
+    utilitiesDueKsh: input.utilitiesDueKsh ?? null
+  });
+  return `${input.provider} received KSh ${money(amountKsh)}${split}. ${due}${depositBalance}`;
 }
 
 export interface RecordMpesaPaymentResult {

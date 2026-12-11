@@ -177,7 +177,7 @@ test("skips SMS when landlord automatic message rules disable the notification k
   assert.equal(smsCalls.length, 0);
 });
 
-test("extra message numbers get rent texts but not utility or other texts", async () => {
+test("parent numbers get rent texts only; roommates get every text", async () => {
   const smsCalls = [];
   const preferences = new ResidentNotificationPreferenceService();
   preferences.updateForUser("tenant-1", { smsEnabled: true, rentEnabled: true, utilityEnabled: true });
@@ -189,6 +189,7 @@ test("extra message numbers get rent texts but not utility or other texts", asyn
       userId: "tenant-1",
       phoneNumber: "+254712345678",
       phoneNumbers: ["+254712345678", "+254722000111"],
+      roommatePhoneNumbers: ["+254733000222"],
       verificationStatus: "verified"
     })
   });
@@ -203,4 +204,5 @@ test("extra message numbers get rent texts but not utility or other texts", asyn
   const to = (number) => smsCalls.filter((call) => call.to === number).map((call) => call.tag);
   assert.deepEqual(to("+254722000111"), ["rent-reminder-a1-2"]);
   assert.equal(to("+254712345678").length, 3);
+  assert.equal(to("+254733000222").length, 3);
 });

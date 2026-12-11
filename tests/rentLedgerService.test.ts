@@ -26,6 +26,21 @@ test("formats concise rent and deposit receipts without hiding the payment split
   assert.ok(`Village Inn ${message} https://housing.captyn.shop`.length <= 160);
 });
 
+test("rent receipts show rent, utilities and the total due", () => {
+  const message = formatRentPaymentReceipt({
+    provider: "Cash",
+    amountKsh: 1000,
+    rentAmountKsh: 1000,
+    rentDueNowKsh: 1000,
+    utilitiesDueKsh: 500
+  });
+  assert.equal(
+    message,
+    "Cash received KSh 1,000 for rent. Rent due KSh 1,000, utilities KSh 500. Total due KSh 1,500."
+  );
+  assert.ok(`Village Inn ${message} https://housing.captyn.shop`.length <= 160);
+});
+
 test("returns null for unconfigured building and house number", () => {
   const service = new RentLedgerService();
   assert.equal(service.getRentDue(BUILDING_A, "A-1"), null);

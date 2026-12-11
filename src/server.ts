@@ -101,6 +101,7 @@ import {
   createCaptynWifiIntegrationServiceFromEnv
 } from "./services/captynWifiIntegrationService.js";
 import { isBuildingSetupInProgress, readBuildingSetup } from "./services/buildingSetup.js";
+import { formatDueNowSummary, formatUtilityPaymentReceipt } from "./services/paymentReceipt.js";
 import { LandlordSignupCodes } from "./services/landlordSignupCodes.js";
 import {
   ALL_BUILDING_MODULES_ON,
@@ -3339,21 +3340,45 @@ async function bootstrap() {
   const outboundMessageService = new OutboundMessageService();
   const messageDraftService = new MessageDraftService();
   const automaticMessageRuleService = new AutomaticMessageRuleService();
+  // What a house owes right now, for payment receipts. Null means the building
+  // doesn't bill that charge (or the house has no rent set up).
+  const houseDueNow = (buildingId: string, houseNumber: string) => {
+    const rentBilled =
+      paymentAccessService.isEnabled(buildingId, "rent") &&
+      Boolean(rentLedgerService.getRentDue(buildingId, houseNumber));
+    const utilitiesBilled =
+      paymentAccessService.isEnabled(buildingId, "water") ||
+      paymentAccessService.isEnabled(buildingId, "electricity");
+    return {
+      rentDueKsh: rentBilled
+        ? rentLedgerService.getDueNowBreakdown(buildingId, houseNumber).amountDueNowKsh
+        : null,
+      utilitiesDueKsh: utilitiesBilled
+        ? utilityBillingService.getVisibleOpenBalanceForHouse(buildingId, houseNumber).total
+        : null
+    };
+  };
   const rentPaymentBalanceMessage = (
     provider: string,
     amountKsh: number,
     rentAmountKsh: number,
     depositAmountKsh: number,
-    breakdown: ReturnType<RentLedgerService["getDueNowBreakdown"]>,
+    house: { buildingId: string; houseNumber: string },
     depositBalanceKsh?: number
-  ) => formatRentPaymentReceipt({
-    provider,
-    amountKsh,
-    rentAmountKsh,
-    depositAmountKsh,
-    rentDueNowKsh: breakdown.amountDueNowKsh,
-    depositBalanceKsh
-  });
+  ) => {
+    const due = houseDueNow(house.buildingId, house.houseNumber);
+    return formatRentPaymentReceipt({
+      provider,
+      amountKsh,
+      rentAmountKsh,
+      depositAmountKsh,
+      rentDueNowKsh:
+        due.rentDueKsh ??
+        rentLedgerService.getDueNowBreakdown(house.buildingId, house.houseNumber).amountDueNowKsh,
+      utilitiesDueKsh: due.utilitiesDueKsh,
+      depositBalanceKsh
+    });
+  };
   const rentLedgerService = new RentLedgerService();
   rentLedgerService.setLatePenaltyPolicyResolver(
     (buildingId, houseNumber) => {
@@ -5337,7 +5362,7 @@ async function bootstrap() {
             phone: true
           }
         },
-        agreement: { select: { messageRecipientPhones: true } },
+        agreement: { select: { messageRecipientPhones: true, roommatePhones: true } },
         unit: {
           select: {
             houseNumber: true
@@ -5373,14 +5398,18 @@ async function bootstrap() {
       phoneNumber: tenancy.user.phone,
       phoneNumbers: [...new Set([
         normalizeKenyaPhone(tenancy.user.phone ?? ""),
-        ...(Array.isArray(tenancy.agreement?.messageRecipientPhones)
-          ? tenancy.agreement.messageRecipientPhones.map((value) => normalizeKenyaPhone(String(value ?? "")))
-          : [])
+        ...agreementPhones(tenancy.agreement?.messageRecipientPhones)
       ].filter(Boolean))].slice(0, 3),
+      roommatePhoneNumbers: agreementPhones(tenancy.agreement?.roommatePhones),
       buildingName: building?.name,
       verificationStatus: toResidentVerificationStatus(tenantApplication?.status)
     };
   };
+
+  const agreementPhones = (value: unknown) =>
+    Array.isArray(value)
+      ? value.map((item) => normalizeKenyaPhone(String(item ?? ""))).filter(Boolean)
+      : [];
 
   const notificationDeliveryService = new NotificationDeliveryService({
     pushNotificationService,
@@ -5519,6 +5548,7 @@ async function bootstrap() {
         emergencyContactName?: string;
         emergencyContactPhone?: string;
         messageRecipientPhones?: string[];
+        roommatePhones?: string[];
         monthlyRentKsh?: number;
         depositKsh?: number;
         depositPaidKsh?: number;
@@ -5586,6 +5616,7 @@ async function bootstrap() {
             emergencyContactName: true,
             emergencyContactPhone: true,
             messageRecipientPhones: true,
+            roommatePhones: true,
             monthlyRentKsh: true,
             depositKsh: true,
             depositPaidKsh: true,
@@ -5668,6 +5699,9 @@ async function bootstrap() {
           emergencyContactPhone: agreement.emergencyContactPhone ?? undefined,
           messageRecipientPhones: Array.isArray(agreement.messageRecipientPhones)
             ? agreement.messageRecipientPhones.map((value) => String(value ?? "")).slice(0, 2)
+            : [],
+          roommatePhones: Array.isArray(agreement.roommatePhones)
+            ? agreement.roommatePhones.map((value) => String(value ?? "")).slice(0, 2)
             : [],
           monthlyRentKsh: agreement.monthlyRentKsh ?? undefined,
           depositKsh: agreement.depositKsh ?? undefined,
@@ -5928,6 +5962,7 @@ async function bootstrap() {
         residentName: resident?.residentName,
         residentPhone: resident?.residentPhone,
         messageRecipientPhones: agreement?.messageRecipientPhones ?? [],
+        roommatePhones: agreement?.roommatePhones ?? [],
         residentUserId: resident?.residentUserId,
         portalAccessStatus: resident?.portalAccessStatus,
         verificationStatus,
@@ -6476,7 +6511,7 @@ async function bootstrap() {
             houseNumber: true
           }
         },
-        agreement: { select: { messageRecipientPhones: true } }
+        agreement: { select: { messageRecipientPhones: true, roommatePhones: true } }
       },
       orderBy: {
         createdAt: "desc"
@@ -6488,12 +6523,11 @@ async function bootstrap() {
       return [];
     }
 
-    const messagePhones = Array.isArray(tenancy.agreement?.messageRecipientPhones)
-      ? tenancy.agreement.messageRecipientPhones
-          .map((value) => normalizeKenyaPhone(String(value ?? "")))
-          .filter(Boolean)
-      : [];
-    return [...new Set([phone, ...messagePhones])].slice(0, 3).map((recipientPhone) => ({
+    const messagePhones = [
+      ...agreementPhones(tenancy.agreement?.messageRecipientPhones),
+      ...agreementPhones(tenancy.agreement?.roommatePhones)
+    ];
+    return [...new Set([phone, ...messagePhones])].map((recipientPhone) => ({
         recipientKind,
         recipientUserId: tenancy.userId,
         recipientName: tenancy.user.fullName,
@@ -6535,7 +6569,8 @@ async function bootstrap() {
           select: {
             houseNumber: true
           }
-        }
+        },
+        agreement: { select: { roommatePhones: true } }
       }
     });
 
@@ -6550,9 +6585,12 @@ async function bootstrap() {
         continue;
       }
 
-      // Building-wide messages are for the people living there; a house's extra
-      // numbers only get messages sent to that house.
-      const phones = [normalizeKenyaPhone(row.user.phone ?? "")].filter(Boolean);
+      // Building-wide messages are for the people living there: the tenant and
+      // roommates. A parent's number only gets messages sent to that house.
+      const phones = [
+        normalizeKenyaPhone(row.user.phone ?? ""),
+        ...agreementPhones(row.agreement?.roommatePhones)
+      ].filter(Boolean);
       for (const phone of new Set(phones)) {
         if (seen.has(phone)) continue;
         seen.add(phone);
@@ -9322,14 +9360,12 @@ async function bootstrap() {
     userSupportService.enqueueSystemNotifications(buildingId, houseNumber, [
       {
         title: utilityLabel + " Payment Received",
-        message:
-          utilityLabel +
-          " payment of KSh " +
-          Math.round(input.amountKsh).toLocaleString("en-US") +
-          " has been applied to your " +
-          appliedBillingMonths.join(", ") +
-          " bill" +
-          (appliedBillingMonths.length === 1 ? "." : "s."),
+        message: formatUtilityPaymentReceipt({
+          utilityLabel,
+          amountKsh: input.amountKsh,
+          billingMonths: appliedBillingMonths,
+          ...houseDueNow(buildingId, houseNumber)
+        }),
         level: "success",
         source: "system",
         dedupeKey: "utility-payment-" + utilityType + "-" + data.event.id
@@ -16955,7 +16991,7 @@ async function bootstrap() {
               outcome.event.amountKsh,
               outcome.event.rentAmountKsh ?? outcome.event.amountKsh,
               outcome.event.depositAmountKsh ?? 0,
-              rentLedgerService.getDueNowBreakdown(session.buildingId, session.houseNumber)
+              { buildingId: session.buildingId, houseNumber: session.houseNumber }
             ),
             level: "success",
             source: "rent",
@@ -17735,7 +17771,7 @@ async function bootstrap() {
                 normalized.amountKsh,
                 outcome.event.rentAmountKsh ?? outcome.event.amountKsh,
                 outcome.event.depositAmountKsh ?? 0,
-                rentLedgerService.getDueNowBreakdown(notificationBuildingId, normalized.houseNumber)
+                { buildingId: notificationBuildingId, houseNumber: normalized.houseNumber }
               ),
               level: "success",
               source: "rent",
@@ -19693,7 +19729,7 @@ async function bootstrap() {
         userSupportService.enqueueSystemNotifications(report.buildingId, report.houseNumber, [{
         title: decision === "approve" ? "Payment confirmed" : "Payment report needs attention",
         message: decision === "approve"
-          ? `Management confirmed your ${report.paymentType === "utilities" ? `${report.utilityType ?? "utility"} utility` : report.paymentType === "rent_deposit" ? "rent deposit" : report.paymentType === "utility_deposit" ? "utility deposit" : "rent"} payment of KSh ${report.amountKsh.toLocaleString("en-KE")}.`
+          ? `Management confirmed your ${report.paymentType === "utilities" ? `${report.utilityType ?? "utility"} utility` : report.paymentType === "rent_deposit" ? "rent deposit" : report.paymentType === "utility_deposit" ? "utility deposit" : "rent"} payment of KSh ${report.amountKsh.toLocaleString("en-KE")}. ${formatDueNowSummary(houseDueNow(report.buildingId, report.houseNumber))}`.trim()
           : `Management could not confirm your payment report. ${reviewNote}`,
         level: decision === "approve" ? "success" : "warning",
         source: "system",
@@ -20242,7 +20278,7 @@ async function bootstrap() {
               outcome.event.amountKsh,
               outcome.event.rentAmountKsh ?? outcome.event.amountKsh,
               outcome.event.depositAmountKsh ?? 0,
-              rentLedgerService.getDueNowBreakdown(buildingId, houseNumber),
+              { buildingId: buildingId, houseNumber: houseNumber },
               depositAgreementState?.agreement?.depositKsh == null
                 ? undefined
                 : Math.max(
@@ -20763,7 +20799,8 @@ async function bootstrap() {
           buildingId: building.id,
           houseNumber,
           phoneNumber: parsed.phoneNumber,
-          additionalPhoneNumbers: parsed.additionalPhoneNumbers
+          additionalPhoneNumbers: parsed.additionalPhoneNumbers,
+          roommatePhoneNumbers: parsed.roommatePhoneNumbers
         });
         await recordRoomAccountAuditEvent({
           buildingId: building.id,
@@ -20776,13 +20813,14 @@ async function bootstrap() {
           actor: { userId: context.userId, role: context.role, name: context.userSession?.fullName },
           metadata: {
             phoneChanged: result.phoneChanged,
-            messageRecipientCount: Math.min(3, 1 + result.messageRecipientPhones.length)
+            messageRecipientCount: 1 + result.messageRecipientPhones.length + result.roommatePhones.length
           }
         });
         return res.json({
           data: {
             phoneNumber: result.phoneNumber,
-            messageRecipientPhones: result.messageRecipientPhones
+            messageRecipientPhones: result.messageRecipientPhones,
+            roommatePhones: result.roommatePhones
           },
           role: context.role
         });

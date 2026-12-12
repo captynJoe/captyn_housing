@@ -16594,7 +16594,9 @@ async function bootstrap() {
         }
       }
 
-      return res.json({ data: { ...standing, tenancyId: tenancy.id } });
+      // The building's name lets WiFi word a tenants-only offer for any building.
+      const building = await store.getBuilding(buildingId).catch(() => null);
+      return res.json({ data: { ...standing, tenancyId: tenancy.id, buildingName: building?.name } });
     } catch (error) {
       return next(error);
     }

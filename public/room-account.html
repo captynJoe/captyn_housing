@@ -11,7 +11,7 @@
       rel="stylesheet"
     />
     <link rel="stylesheet" href="/admin.css?v=044c9c08af" />
-    <link rel="stylesheet" href="/landlord.css?v=dd4f767a5b" />
+    <link rel="stylesheet" href="/landlord.css?v=4dab3a9730" />
     <script src="/captyn-theme.js?v=6944e37fb6"></script>
     <link rel="stylesheet" href="/captyn-theme.css?v=d9fd4fe626" />
   </head>
@@ -39,10 +39,7 @@
 
       <p id="room-account-error" class="status-text hidden"></p>
 
-      <section class="panel metrics-panel">
-        <div class="panel-head">
-          <h2>House Snapshot</h2>
-        </div>
+      <section class="panel metrics-panel room-account-summary">
         <div class="metrics-grid room-account-metrics">
           <div class="metric-card"><p>Occupancy</p><strong id="room-metric-occupancy">-</strong></div>
           <div class="metric-card"><p>Billing Mode</p><strong id="room-metric-billing-mode">-</strong></div>
@@ -51,16 +48,22 @@
           <div class="metric-card"><p>Utility Balance</p><strong id="room-metric-current-utility">-</strong></div>
           <div class="metric-card"><p>Next Due</p><strong id="room-metric-next-due">-</strong></div>
         </div>
+        <div id="room-actions" class="room-actions" hidden>
+          <button type="button" data-room-action="record-payment">Record payment</button>
+          <button type="button" data-room-action="text-tenant" data-needs-resident hidden>Text tenant</button>
+          <button type="button" class="ghost-btn" data-room-action="promise" data-needs-resident hidden>Payment promise</button>
+          <button type="button" class="ghost-btn" data-room-action="correct-balance">Correct balance</button>
+          <button id="room-move-btn" type="button" class="ghost-btn" hidden>Move house</button>
+          <button type="button" class="btn-danger" data-room-action="move-out" data-needs-resident hidden>Move out</button>
+        </div>
+        <p id="room-action-status" class="status-text" aria-live="polite"></p>
       </section>
 
-      <section class="panel wide-panel room-account-phone-panel">
-        <div class="panel-head">
-          <div>
-            <h2>Resident phone number</h2>
-            <p class="status-text">A roommate gets every text the tenant gets. A parent gets rent texts, notices and messages to this house.</p>
-          </div>
-        </div>
+      <details class="panel wide-panel room-account-disclosure">
+        <summary class="room-account-disclosure-summary"><span>Tenant &amp; phones</span></summary>
+        <div class="room-account-disclosure-content">
         <form id="room-resident-phone-form" class="room-management-form">
+          <p class="status-text">A roommate gets every text the tenant gets. A parent gets rent texts, notices and messages to this house.</p>
           <div class="room-management-fields">
             <label>Resident's main phone<input name="phoneNumber" type="tel" inputmode="tel" autocomplete="tel" placeholder="07... or +254..." required /></label>
             <label>Parent or guardian<input name="additionalPhoneNumber" type="tel" inputmode="tel" autocomplete="off" placeholder="07... or +254..." /></label>
@@ -69,82 +72,6 @@
           <p id="room-resident-phone-status" class="status-text" aria-live="polite"></p>
           <div class="action-row"><button id="room-resident-phone-submit" type="submit">Update resident number</button></div>
         </form>
-      </section>
-
-      <section class="panel wide-panel room-account-payment-day-panel">
-        <div class="panel-head">
-          <div>
-            <h2>Rent payment day</h2>
-            <p class="status-text">Set the day of each month rent is due. When it changes, the tenant gets an SMS with the date; scheduled reminders continue before the due day.</p>
-          </div>
-        </div>
-        <form id="room-payment-day-form" class="room-management-form">
-          <div class="room-management-fields">
-            <label>Rent is due on day<input name="paymentDueDay" type="number" min="1" max="31" step="1" inputmode="numeric" placeholder="Building default" required /></label>
-          </div>
-          <button id="room-rent-due-day-default-action" type="button" class="room-default-helper hidden">Set building default</button>
-          <p id="room-payment-day-status" class="status-text" aria-live="polite"></p>
-          <div class="action-row"><button id="room-payment-day-submit" type="submit">Save rent payment day</button></div>
-        </form>
-      </section>
-
-      <section class="panel wide-panel room-account-move-out-notices-panel">
-        <div class="panel-head">
-          <div>
-            <h2>Move-out notices</h2>
-            <p class="status-text">Issue a written notice for the resident to review in their portal. Their acknowledgment records receipt, not agreement.</p>
-          </div>
-        </div>
-        <form id="room-move-out-notice-form" class="room-management-form">
-          <div class="room-management-fields">
-            <label>Notice title<input name="title" type="text" maxlength="120" placeholder="Move-out notice" required /></label>
-            <label>Move-out date (optional)<input name="moveOutDate" type="date" /></label>
-          </div>
-          <label>Notice details<textarea name="body" rows="5" maxlength="4000" placeholder="Write the notice the resident should review." required></textarea></label>
-          <p class="status-text">The SMS tells the resident to sign in and review the full notice. It also goes to any additional message numbers saved for this house.</p>
-          <p id="room-move-out-notice-status" class="status-text" aria-live="polite"></p>
-          <div class="action-row"><button id="room-move-out-notice-submit" type="submit">Issue notice and send SMS</button></div>
-        </form>
-        <div id="room-move-out-notices-list" class="stack-list"></div>
-      </section>
-
-      <section class="panel wide-panel room-account-actions-panel">
-        <div class="panel-head">
-          <div><h2>Account Actions</h2><p class="status-text">Correct the rent balance or record a promised payment date.</p></div>
-        </div>
-        <div class="room-account-actions-grid">
-          <form id="room-balance-adjustment-form" class="room-management-form">
-            <div class="room-management-form-head"><h3>Correct Rent Balance</h3></div>
-            <p class="status-text">Use this when the amount currently owed is wrong. To fix a recorded receipt, open Rent Payments in History & records.</p>
-            <button id="room-open-rent-history" class="room-history-link" type="button">Open rent payment history</button>
-            <p class="status-text">If “paid this month” has no matching receipt, it may be a manual marker. <a id="room-rent-setup-correction-link" href="/landlord?rentSetup=1">Review it in Rent Setup</a>.</p>
-            <div class="room-management-fields">
-              <label>Correct balance (KSh)<input name="rentBalanceKsh" type="number" min="0" max="5000000" step="1" required /></label>
-              <label>Reason<input name="reason" type="text" maxlength="280" minlength="3" placeholder="e.g. Correct opening balance" required /></label>
-            </div>
-            <div class="action-row"><button id="room-balance-adjustment-submit" type="submit">Update Rent Balance</button></div>
-          </form>
-          <form id="room-payment-arrangement-form" class="room-management-form">
-            <div class="room-management-form-head">
-              <h3>Payment Arrangement</h3>
-              <span id="room-payment-arrangement-state" class="status-pill">No arrangement</span>
-            </div>
-            <p id="room-payment-arrangement-summary" class="status-text">Record when the resident agreed to clear the current rent balance.</p>
-            <div class="room-management-fields">
-              <label>Promised payment date<input name="promisedDate" type="date" required /></label>
-              <label>Note (optional)<input name="note" type="text" maxlength="280" placeholder="Short context" /></label>
-            </div>
-            <div class="action-row"><button id="room-payment-arrangement-submit" type="submit">Record Promise Date</button></div>
-          </form>
-        </div>
-      </section>
-
-      <details class="panel wide-panel room-management-panel room-account-disclosure">
-        <summary class="room-account-disclosure-summary"><span>House management</span><small>Tenant details and recurring rent setup</small></summary>
-        <div class="room-account-disclosure-content">
-        <p id="room-management-status" class="status-text">
-          Tenant and rent setup will load here.
-        </p>
         <div class="room-management-grid">
           <form id="room-agreement-form" class="room-management-form">
             <div class="room-management-form-head">
@@ -243,7 +170,19 @@
               <button id="room-agreement-submit" type="submit">Save Tenant Details</button>
             </div>
           </form>
+          <article class="package-card">
+            <div class="panel-head"><h3>Tenancy</h3></div>
+            <div id="room-profile-grid" class="resident-agreement-overview"></div>
+          </article>
+        </div>
+        </div>
+      </details>
 
+      <details class="panel wide-panel room-management-panel room-account-disclosure">
+        <summary class="room-account-disclosure-summary"><span>Rent &amp; billing</span></summary>
+        <div class="room-account-disclosure-content">
+        <p id="room-management-status" class="status-text"></p>
+        <div class="room-management-grid">
           <form id="room-rent-setup-form" class="room-management-form">
             <div class="room-management-form-head">
               <h3>Rent Setup</h3>
@@ -301,15 +240,16 @@
               <button id="room-rent-setup-submit" type="submit">Save Rent Setup</button>
             </div>
           </form>
-
-
+          <form id="room-payment-day-form" class="room-management-form">
+            <h3>Rent payment day</h3>
+            <div class="room-management-fields">
+              <label>Rent is due on day<input name="paymentDueDay" type="number" min="1" max="31" step="1" inputmode="numeric" placeholder="Building default" required /></label>
+            </div>
+            <button id="room-rent-due-day-default-action" type="button" class="room-default-helper hidden">Set building default</button>
+            <p id="room-payment-day-status" class="status-text" aria-live="polite"></p>
+            <div class="action-row"><button id="room-payment-day-submit" type="submit">Save rent payment day</button></div>
+          </form>
         </div>
-        </div>
-      </details>
-
-      <details class="panel wide-panel room-account-grid-panel room-account-disclosure">
-        <summary class="room-account-disclosure-summary"><span>House profile & utility setup</span><small>Billing rules, tenancy and meter details</small></summary>
-        <div class="room-account-disclosure-content">
         <div class="room-account-grid">
           <article class="package-card">
             <div class="panel-head">
@@ -327,22 +267,9 @@
               Charge setup summary will load here.
             </p>
           </article>
-
-          <article class="package-card">
-            <div class="panel-head">
-              <h2>Tenancy Details</h2>
-              <button id="room-move-btn" type="button" class="ghost-btn" hidden>Move to another house</button>
-            </div>
-            <div id="room-profile-grid" class="resident-agreement-overview"></div>
-          </article>
         </div>
-        </div>
-      </details>
-
-      <section id="house-billing-panel" class="panel wide-panel hidden">
-        <div class="panel-head">
-          <h2>Billing</h2>
-        </div>
+      <section id="house-billing-panel" class="room-billing-block hidden">
+        <h3>Billed or not</h3>
         <p id="house-billing-summary" class="status-text"></p>
         <form id="house-billing-form" class="room-billing-hold-form">
           <label>
@@ -372,95 +299,28 @@
           <button id="house-billing-submit" type="submit">Save billing</button>
         </form>
       </section>
+        </div>
+      </details>
+
+      <details class="panel wide-panel room-account-move-out-notices-panel room-account-disclosure">
+        <summary class="room-account-disclosure-summary"><span>Notices</span></summary>
+        <div class="room-account-disclosure-content">
+        <form id="room-move-out-notice-form" class="room-management-form">
+          <div class="room-management-fields">
+            <label>Notice title<input name="title" type="text" maxlength="120" placeholder="Move-out notice" required /></label>
+            <label>Move-out date (optional)<input name="moveOutDate" type="date" /></label>
+          </div>
+          <label>Notice details<textarea name="body" rows="5" maxlength="4000" placeholder="Write the notice the resident should review." required></textarea></label>
+          <p id="room-move-out-notice-status" class="status-text" aria-live="polite"></p>
+          <div class="action-row"><button id="room-move-out-notice-submit" type="submit">Issue notice and send SMS</button></div>
+        </form>
+        <div id="room-move-out-notices-list" class="stack-list"></div>
+        </div>
+      </details>
 
       <details id="room-billing-history" class="panel wide-panel room-account-disclosure">
-        <summary class="room-account-disclosure-summary"><span>History & records</span><small>Billing holds, audit trail, bills, payments and issues</small></summary>
+        <summary class="room-account-disclosure-summary"><span>History</span></summary>
         <div class="room-account-disclosure-content">
-      <section class="panel wide-panel">
-        <div class="panel-head">
-          <h2>Billing Holds</h2>
-        </div>
-        <form id="room-billing-hold-form" class="room-billing-hold-form">
-          <label>
-            Hold
-            <select id="room-billing-hold-scope">
-              <option value="utilities">Utilities</option>
-              <option value="rent">Rent</option>
-              <option value="all">Rent + Utilities</option>
-            </select>
-          </label>
-          <label id="room-billing-hold-utility-wrap">
-            Utility
-            <select id="room-billing-hold-utility">
-              <option value="">All utilities</option>
-              <option value="water">Water</option>
-              <option value="electricity">Electricity</option>
-            </select>
-          </label>
-          <label>
-            From
-            <input id="room-billing-hold-start" type="month" required />
-          </label>
-          <label>
-            To
-            <input id="room-billing-hold-end" type="month" />
-          </label>
-          <label class="room-billing-hold-until hidden">
-            <input id="room-billing-hold-until-resumed" type="checkbox" />
-            Until resumed
-          </label>
-          <label class="room-billing-hold-reason">
-            Reason
-            <input id="room-billing-hold-reason" type="text" minlength="3" maxlength="280" required placeholder="Caretaker house / landlord approved" />
-          </label>
-          <button id="room-billing-hold-submit" type="submit">Pause Billing</button>
-        </form>
-        <div id="room-billing-holds" class="room-billing-holds">
-          <p class="status-text">No billing holds loaded yet.</p>
-        </div>
-      </section>
-
-      <section class="panel wide-panel">
-        <div class="panel-head">
-          <h2>Anomalies</h2>
-        </div>
-        <div id="room-anomalies" class="resident-ledger-flags">
-          <p class="status-text resident-ledger-flag">No house anomalies loaded yet.</p>
-        </div>
-      </section>
-
-      <section class="panel wide-panel">
-        <div class="panel-head">
-          <h2>Account Audit</h2>
-        </div>
-        <div id="room-audit-events" class="stack-list">
-          <p class="status-text">No account audit events loaded yet.</p>
-        </div>
-      </section>
-
-      <section class="panel wide-panel">
-        <div class="panel-head">
-          <h2>Utility Bills</h2>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Utility</th>
-                <th>Covers</th>
-                <th>Recorded</th>
-                <th>Amount</th>
-                <th>Balance</th>
-                <th>Due</th>
-                <th>Status</th>
-                <th>Note</th>
-              </tr>
-            </thead>
-            <tbody id="room-bills-body"></tbody>
-          </table>
-        </div>
-      </section>
-
       <section id="room-rent-payments-section" class="panel wide-panel">
         <div class="panel-head">
           <h2>Rent Payments</h2>
@@ -508,6 +368,29 @@
 
       <section class="panel wide-panel">
         <div class="panel-head">
+          <h2>Utility Bills</h2>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Utility</th>
+                <th>Covers</th>
+                <th>Recorded</th>
+                <th>Amount</th>
+                <th>Balance</th>
+                <th>Due</th>
+                <th>Status</th>
+                <th>Note</th>
+              </tr>
+            </thead>
+            <tbody id="room-bills-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel wide-panel">
+        <div class="panel-head">
           <h2>House Charges</h2>
         </div>
         <div class="table-wrap">
@@ -535,8 +418,57 @@
           <p class="status-text">No house issues loaded yet.</p>
         </div>
       </section>
+
+      <section class="panel wide-panel">
+        <div class="panel-head">
+          <h2>Billing Holds</h2>
+        </div>
+        <div id="room-billing-holds" class="room-billing-holds">
+          <p class="status-text">No billing holds loaded yet.</p>
+        </div>
+      </section>
+
+      <section class="panel wide-panel">
+        <div class="panel-head">
+          <h2>Anomalies</h2>
+        </div>
+        <div id="room-anomalies" class="resident-ledger-flags">
+          <p class="status-text resident-ledger-flag">No house anomalies loaded yet.</p>
+        </div>
+      </section>
+
+      <section class="panel wide-panel">
+        <div class="panel-head">
+          <h2>Account Audit</h2>
+        </div>
+        <div id="room-audit-events" class="stack-list">
+          <p class="status-text">No account audit events loaded yet.</p>
+        </div>
+      </section>
         </div>
       </details>
+
+      <div id="room-action-forms" hidden>
+          <form id="room-balance-adjustment-form" class="room-management-form">
+                        <button id="room-open-rent-history" class="room-history-link" type="button">Open rent payment history</button>
+            <div class="room-management-fields">
+              <label>Correct balance (KSh)<input name="rentBalanceKsh" type="number" min="0" max="5000000" step="1" required /></label>
+              <label>Reason<input name="reason" type="text" maxlength="280" minlength="3" placeholder="e.g. Correct opening balance" required /></label>
+            </div>
+            <div class="action-row"><button id="room-balance-adjustment-submit" type="submit">Update Rent Balance</button></div>
+          </form>
+          <form id="room-payment-arrangement-form" class="room-management-form">
+            <div class="room-management-form-head">
+              <span id="room-payment-arrangement-state" class="status-pill">No arrangement</span>
+            </div>
+            <p id="room-payment-arrangement-summary" class="status-text">Record when the resident agreed to clear the current rent balance.</p>
+            <div class="room-management-fields">
+              <label>Promised payment date<input name="promisedDate" type="date" required /></label>
+              <label>Note (optional)<input name="note" type="text" maxlength="280" placeholder="Short context" /></label>
+            </div>
+            <div class="action-row"><button id="room-payment-arrangement-submit" type="submit">Record Promise Date</button></div>
+          </form>
+      </div>
     </main>
 
     <div id="room-balance-confirm-backdrop" class="room-confirm-backdrop hidden"></div>
@@ -562,6 +494,6 @@
       </div>
     </section>
 
-    <script type="module" src="/room-account.js?v=e805ef6449"></script>
+    <script type="module" src="/room-account.js?v=1541bde2d8"></script>
   </body>
 </html>

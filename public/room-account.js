@@ -1,6 +1,7 @@
 import { applyDocumentBranding, getLandlordPortalTitle, getLandlordShellBrand } from "./portal-branding.js?v=45c0f73cd0";
 import { notifyError, notifyStatus } from "./notifications.js?v=62acc56b74";
 import { askHouseBalanceDecision } from "./choice-dialog.js?v=51d74556a7";
+import { initRoomActions } from "./room-actions.js?v=669fc8776d";
 import { createUploadedImageGallery, renderSelectedImagePreviews, uploadImageFiles, validateImageFiles } from "./media-upload.js?v=549f6d7675";
 const roomAccountTagEl = document.getElementById("room-account-tag");
 const roomAccountTitleEl = document.getElementById("room-account-title");
@@ -90,6 +91,14 @@ const state = {
     balanceConfirmResolve: null,
     balanceConfirmPreviousFocus: null
 };
+const roomActions = initRoomActions({
+    getState: () => state,
+    requestJson,
+    reload: () => loadRoomAccount(),
+    setStatus: (message) => setStatus(message),
+    escapeHtml,
+    formatCurrency
+});
 function escapeHtml(value) {
     return String(value ?? "")
         .replaceAll("&", "&amp;")
@@ -2353,6 +2362,7 @@ async function loadRoomAccount() {
         state.role = payload?.role || state.role;
         state.data = payload?.data ?? null;
         renderRoomAccount(state.data);
+        roomActions.sync();
         void loadMoveOutNotices();
         setStatus(`Signed in as ${formatRoleLabel(state.role)}. Room account refreshed ${formatDateTime(new Date().toISOString())}.`);
     }

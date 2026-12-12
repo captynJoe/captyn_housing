@@ -2537,6 +2537,23 @@ export class UtilityBillingService {
     return [...byMonth.values()].sort((a, b) => monthSortAsc(a.billingMonth, b.billingMonth));
   }
 
+  // Open bills the tenant can already see, one per month, oldest first.
+  listVisibleOpenBillsForHouse(
+    buildingId: string,
+    houseNumber: string
+  ): Array<{ utilityType: UtilityType; billingMonth: string; balanceKsh: number; dueDate: string }> {
+    return this.collectVisibleOpenBills(buildingId, houseNumber).map((bill) => ({
+      utilityType: bill.utilityType,
+      billingMonth: bill.billingMonth,
+      balanceKsh: Math.max(0, Number(bill.balanceKsh ?? 0)),
+      dueDate: bill.dueDate
+    }));
+  }
+
+  isCombinedChargeBuilding(buildingId: string): boolean {
+    return this.combinedChargeBuildingIds.has(normalizeBuildingId(buildingId));
+  }
+
   getVisibleOpenBalanceForHouse(
     buildingId: string,
     houseNumber: string

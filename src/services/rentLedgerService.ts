@@ -164,6 +164,8 @@ export function formatRentPaymentReceipt(input: {
   rentDueNowKsh: number;
   // Left out when the building doesn't bill utilities.
   utilitiesDueKsh?: number | null;
+  // Which months are cleared and still owed; replaces the due line when given.
+  statusLine?: string;
   depositBalanceKsh?: number;
 }): string {
   const money = (value: number) => Math.max(0, Math.round(Number(value) || 0)).toLocaleString("en-US");
@@ -176,7 +178,7 @@ export function formatRentPaymentReceipt(input: {
   const depositBalance = input.depositBalanceKsh == null
     ? ""
     : ` Deposit balance KSh ${money(input.depositBalanceKsh)}.`;
-  const due = formatDueNowSummary({
+  const due = input.statusLine ?? formatDueNowSummary({
     rentDueKsh: input.rentDueNowKsh,
     utilitiesDueKsh: input.utilitiesDueKsh ?? null
   });

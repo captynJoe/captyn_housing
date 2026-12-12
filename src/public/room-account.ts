@@ -6,6 +6,7 @@ import {
 } from "./portal-branding.js";
 import { notifyError, notifyStatus } from "./notifications.js";
 import { askHouseBalanceDecision } from "./choice-dialog.js";
+import { initRoomActions } from "./room-actions.js";
 import {
   createUploadedImageGallery,
   renderSelectedImagePreviews,
@@ -115,6 +116,15 @@ const state = {
   balanceConfirmResolve: null,
   balanceConfirmPreviousFocus: null
 };
+
+const roomActions = initRoomActions({
+  getState: () => state,
+  requestJson,
+  reload: () => loadRoomAccount(),
+  setStatus: (message) => setStatus(message),
+  escapeHtml,
+  formatCurrency
+});
 
 function escapeHtml(value) {
   return String(value ?? "")
@@ -2782,6 +2792,7 @@ async function loadRoomAccount() {
     state.role = payload?.role || state.role;
     state.data = payload?.data ?? null;
     renderRoomAccount(state.data);
+    roomActions.sync();
     void loadMoveOutNotices();
     setStatus(
       `Signed in as ${formatRoleLabel(state.role)}. Room account refreshed ${formatDateTime(

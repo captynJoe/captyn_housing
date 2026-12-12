@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { rentMonthAtClose, rentMonthFigures } from "../src/services/rentMonth.js";
+import { owedRentMonths, rentMonthAtClose, rentMonthFigures } from "../src/services/rentMonth.js";
 
 const NOV = "2026-11";
 const billed = () => true;
@@ -222,4 +222,53 @@ test("month at close: a balance set after the month works back from what it repl
   });
   assert.equal(earlier.dueKsh, 4_000);
   assert.equal(earlier.earlierDueKsh, 4_000);
+});
+
+test("owed months are the newest charged ones; a payment clears the oldest", () => {
+  const base = {
+    monthlyRentKsh: 3000,
+    cycleMonth: "2026-12",
+    cycleDueDate: "2026-12-04T21:00:00.000Z",
+    now: new Date("2026-12-12T08:00:00.000Z"),
+    isBilled: () => true
+  };
+  const before = owedRentMonths({ ...base, balanceKsh: 6000 });
+  assert.deepEqual(before.months.map((item) => [item.month, item.dueKsh, item.overdue]), [
+    ["2026-11", 3000, true],
+    ["2026-12", 3000, true]
+  ]);
+  const after = owedRentMonths({ ...base, balanceKsh: 3000 });
+  assert.deepEqual(after.months.map((item) => [item.month, item.dueKsh]), [["2026-12", 3000]]);
+  assert.equal(after.olderKsh, 0);
+  assert.deepEqual(owedRentMonths({ ...base, balanceKsh: 0 }).months, []);
+});
+
+test("rent charged ahead of its due date is owed but not overdue", () => {
+  const owed = owedRentMonths({
+    monthlyRentKsh: 3000,
+    balanceKsh: 3000,
+    cycleMonth: "2027-01",
+    cycleDueDate: "2027-01-04T21:00:00.000Z",
+    now: new Date("2026-12-30T08:00:00.000Z"),
+    isBilled: () => true
+  });
+  assert.equal(owed.months.length, 1);
+  assert.equal(owed.months[0].month, "2027-01");
+  assert.equal(owed.months[0].overdue, false);
+});
+
+test("debt older than the look-back comes back as one amount", () => {
+  const owed = owedRentMonths(
+    {
+      monthlyRentKsh: 1000,
+      balanceKsh: 5000,
+      cycleMonth: "2026-12",
+      cycleDueDate: "2026-12-04T21:00:00.000Z",
+      now: new Date("2026-12-20T08:00:00.000Z"),
+      isBilled: () => true
+    },
+    3
+  );
+  assert.deepEqual(owed.months.map((item) => item.month), ["2026-10", "2026-11", "2026-12"]);
+  assert.equal(owed.olderKsh, 2000);
 });

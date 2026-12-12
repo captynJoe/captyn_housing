@@ -1,6 +1,6 @@
 import "dotenv/config";
 import { houseStandingReport, phoneVariants, type HouseStanding, type HouseStandingBlocker } from "./services/houseStanding.js";
-import { balanceForRentMonth, rentMonthAtClose, rentMonthFigures, shiftMonth, type RentMonthFigures } from "./services/rentMonth.js";
+import { balanceForRentMonth, owedRentMonths, rentMonthAtClose, rentMonthFigures, shiftMonth, type RentMonthFigures } from "./services/rentMonth.js";
 import {
   depositAfterMove,
   oldHouseRentAfterMove,
@@ -69,7 +69,8 @@ import {
   type CombinedUtilityChargeBuildingAmount,
   type CombinedUtilityChargeMonthlyAmount,
   type CombinedUtilityChargeRoomAmount,
-  type UtilityBillingPersistedState
+  type UtilityBillingPersistedState,
+  type UtilityPaymentAllocation
 } from "./services/utilityBillingService.js";
 import {
   OWNER_STAFF_LIMIT,
@@ -101,7 +102,7 @@ import {
   createCaptynWifiIntegrationServiceFromEnv
 } from "./services/captynWifiIntegrationService.js";
 import { isBuildingSetupInProgress, readBuildingSetup } from "./services/buildingSetup.js";
-import { formatDueNowSummary, formatUtilityPaymentReceipt } from "./services/paymentReceipt.js";
+import { formatMonthlyStatus, formatMoveOutGoodbye, formatUtilityPaymentReceipt, type DueLine } from "./services/paymentReceipt.js";
 import { LandlordSignupCodes } from "./services/landlordSignupCodes.js";
 import {
   ALL_BUILDING_MODULES_ON,
@@ -3340,23 +3341,72 @@ async function bootstrap() {
   const outboundMessageService = new OutboundMessageService();
   const messageDraftService = new MessageDraftService();
   const automaticMessageRuleService = new AutomaticMessageRuleService();
-  // What a house owes right now, for payment receipts. Null means the building
-  // doesn't bill that charge (or the house has no rent set up).
-  const houseDueNow = (buildingId: string, houseNumber: string) => {
-    const rentBilled =
-      paymentAccessService.isEnabled(buildingId, "rent") &&
-      Boolean(rentLedgerService.getRentDue(buildingId, houseNumber));
-    const utilitiesBilled =
+  // The "cleared / still due" line on payment receipts, month by month: e.g.
+  // "Nov rent cleared. Due: Dec rent 3,000 overdue, Dec water 500. Total KSh 3,500."
+  // `paid` says what the payment just covered, to name the months it cleared.
+  const houseMonthlyStatus = (
+    buildingId: string,
+    houseNumber: string,
+    paid: { rentKsh?: number; utilityAllocations?: UtilityPaymentAllocation[] } = {}
+  ) => {
+    const cleared: Array<{ month: string; label: string }> = [];
+    const due: DueLine[] = [];
+    const now = new Date();
+    const rentDue = rentLedgerService.getRentDue(buildingId, houseNumber);
+    if (paymentAccessService.isEnabled(buildingId, "rent") && rentDue) {
+      const input = {
+        monthlyRentKsh: rentDue.monthlyRentKsh,
+        balanceKsh: Math.max(0, Number(rentDue.balanceKsh ?? 0)),
+        cycleMonth: rentDue.currentBillingMonth,
+        cycleDueDate: rentDue.dueDate,
+        now,
+        schedulePolicy: rentSchedulePolicyFor(buildingId, houseNumber),
+        isBilled: (month: string) =>
+          !isRoomBillingHeld({ buildingId, houseNumber, kind: "rent", billingMonth: month }),
+        latePenaltyCharges: rentDue.latePenaltyCharges
+      };
+      const after = owedRentMonths(input);
+      const paidRentKsh = Math.max(0, Math.round(Number(paid.rentKsh ?? 0)));
+      if (paidRentKsh > 0) {
+        const before = owedRentMonths({ ...input, balanceKsh: input.balanceKsh + paidRentKsh });
+        for (const item of before.months) {
+          if (!after.months.some((owed) => owed.month === item.month)) {
+            cleared.push({ month: item.month, label: "rent" });
+          }
+        }
+      }
+      if (after.olderKsh > 0) {
+        due.push({ month: "earlier", label: "rent", amountKsh: after.olderKsh, overdue: true });
+      }
+      for (const item of after.months) {
+        due.push({ month: item.month, label: "rent", amountKsh: item.dueKsh, overdue: item.overdue, dueDate: item.dueDate });
+      }
+    }
+    if (
       paymentAccessService.isEnabled(buildingId, "water") ||
-      paymentAccessService.isEnabled(buildingId, "electricity");
-    return {
-      rentDueKsh: rentBilled
-        ? rentLedgerService.getDueNowBreakdown(buildingId, houseNumber).amountDueNowKsh
-        : null,
-      utilitiesDueKsh: utilitiesBilled
-        ? utilityBillingService.getVisibleOpenBalanceForHouse(buildingId, houseNumber).total
-        : null
-    };
+      paymentAccessService.isEnabled(buildingId, "electricity")
+    ) {
+      const utilityLabel = (utilityType: string) =>
+        utilityBillingService.isCombinedChargeBuilding(buildingId) ? "utilities" : utilityType;
+      for (const allocation of paid.utilityAllocations ?? []) {
+        if (Number(allocation.bill.balanceKsh ?? 0) <= 0) {
+          cleared.push({ month: allocation.bill.billingMonth, label: utilityLabel(allocation.bill.utilityType) });
+        }
+      }
+      for (const bill of utilityBillingService.listVisibleOpenBillsForHouse(buildingId, houseNumber)) {
+        due.push({
+          month: bill.billingMonth,
+          label: utilityLabel(bill.utilityType),
+          amountKsh: bill.balanceKsh,
+          overdue: Date.parse(bill.dueDate) < now.getTime(),
+          dueDate: bill.dueDate
+        });
+      }
+    }
+    const unique = (items: Array<{ month: string; label: string }>) =>
+      items.filter((item, index) => items.findIndex((other) => other.month === item.month && other.label === item.label) === index);
+    due.sort((a, b) => (a.month === "earlier" ? -1 : b.month === "earlier" ? 1 : a.month.localeCompare(b.month)));
+    return formatMonthlyStatus({ cleared: unique(cleared).sort((a, b) => a.month.localeCompare(b.month)), due });
   };
   const rentPaymentBalanceMessage = (
     provider: string,
@@ -3365,20 +3415,16 @@ async function bootstrap() {
     depositAmountKsh: number,
     house: { buildingId: string; houseNumber: string },
     depositBalanceKsh?: number
-  ) => {
-    const due = houseDueNow(house.buildingId, house.houseNumber);
-    return formatRentPaymentReceipt({
+  ) =>
+    formatRentPaymentReceipt({
       provider,
       amountKsh,
       rentAmountKsh,
       depositAmountKsh,
-      rentDueNowKsh:
-        due.rentDueKsh ??
-        rentLedgerService.getDueNowBreakdown(house.buildingId, house.houseNumber).amountDueNowKsh,
-      utilitiesDueKsh: due.utilitiesDueKsh,
+      rentDueNowKsh: rentLedgerService.getDueNowBreakdown(house.buildingId, house.houseNumber).amountDueNowKsh,
+      statusLine: houseMonthlyStatus(house.buildingId, house.houseNumber, { rentKsh: rentAmountKsh }),
       depositBalanceKsh
     });
-  };
   const rentLedgerService = new RentLedgerService();
   rentLedgerService.setLatePenaltyPolicyResolver(
     (buildingId, houseNumber) => {
@@ -9354,17 +9400,13 @@ async function bootstrap() {
       input
     );
     const utilityLabel = utilityType === "water" ? "Water" : "Electricity";
-    const appliedBillingMonths = [...new Set(
-      data.allocations.map((item) => item.bill.billingMonth)
-    )];
     userSupportService.enqueueSystemNotifications(buildingId, houseNumber, [
       {
         title: utilityLabel + " Payment Received",
         message: formatUtilityPaymentReceipt({
           utilityLabel,
           amountKsh: input.amountKsh,
-          billingMonths: appliedBillingMonths,
-          ...houseDueNow(buildingId, houseNumber)
+          statusLine: houseMonthlyStatus(buildingId, houseNumber, { utilityAllocations: data.allocations })
         }),
         level: "success",
         source: "system",
@@ -19729,7 +19771,7 @@ async function bootstrap() {
         userSupportService.enqueueSystemNotifications(report.buildingId, report.houseNumber, [{
         title: decision === "approve" ? "Payment confirmed" : "Payment report needs attention",
         message: decision === "approve"
-          ? `Management confirmed your ${report.paymentType === "utilities" ? `${report.utilityType ?? "utility"} utility` : report.paymentType === "rent_deposit" ? "rent deposit" : report.paymentType === "utility_deposit" ? "utility deposit" : "rent"} payment of KSh ${report.amountKsh.toLocaleString("en-KE")}. ${formatDueNowSummary(houseDueNow(report.buildingId, report.houseNumber))}`.trim()
+          ? `Management confirmed your ${report.paymentType === "utilities" ? `${report.utilityType ?? "utility"} utility` : report.paymentType === "rent_deposit" ? "rent deposit" : report.paymentType === "utility_deposit" ? "utility deposit" : "rent"} payment of KSh ${report.amountKsh.toLocaleString("en-KE")}. ${houseMonthlyStatus(report.buildingId, report.houseNumber)}`.trim()
           : `Management could not confirm your payment report. ${reviewNote}`,
         level: decision === "approve" ? "success" : "warning",
         source: "system",
@@ -25349,9 +25391,69 @@ async function bootstrap() {
             autoPausedBillingHoldId: autoPausedBillingHold?.id
           }
         });
+        // Last text: they're clear (or what's still owed), and goodbye. Goes to
+        // the tenant and any parent number; a roommate may still live there.
+        let goodbyeSms: "sent" | "failed" | "skipped" = "skipped";
+        if (
+          parsed.sendGoodbye !== false &&
+          smsNotificationService.isEnabled() &&
+          !smsHeldForBuilding(buildingId)
+        ) {
+          const agreement = repositoryContext.prisma && data.tenancyId
+            ? await repositoryContext.prisma.tenantAgreement.findUnique({
+                where: { tenancyId: data.tenancyId },
+                select: { messageRecipientPhones: true }
+              })
+            : null;
+          const phones = [...new Set([
+            normalizeKenyaPhone(data.user.phone ?? ""),
+            ...agreementPhones(agreement?.messageRecipientPhones)
+          ].filter(Boolean))];
+          const owedKsh =
+            parsed.settlementAction === "transfer_to_resident_debt"
+              ? Math.max(0, Number(billingSettlement.totalSettledKsh ?? 0))
+              : 0;
+          const body = `${data.building.name.slice(0, 60)} ${formatMoveOutGoodbye({
+            houseNumber: data.houseNumber,
+            owedKsh,
+            depositRefundKsh: Math.max(0, Number(settlementSummary.depositRefundKsh ?? 0))
+          })}`;
+          for (const [index, phone] of phones.entries()) {
+            const tag = `move-out-goodbye-${data.tenancyId}-${index + 1}`;
+            const record = {
+              provider: smsNotificationService.getProvider(),
+              source: "system" as const,
+              category: "move_out_goodbye",
+              recipientKind: "room" as const,
+              recipientUserId: data.user.id,
+              recipientName: data.user.fullName,
+              recipientPhone: phone,
+              buildingId,
+              buildingName: data.building.name,
+              houseNumber: data.houseNumber,
+              title: "Moved out",
+              body,
+              tag
+            };
+            try {
+              await smsNotificationService.send({ to: phone, message: body, tag });
+              outboundMessageService.record({ ...record, status: "sent" });
+              goodbyeSms = "sent";
+            } catch (error) {
+              outboundMessageService.record({
+                ...record,
+                status: "failed",
+                error: error instanceof Error ? error.message : "SMS delivery failed."
+              });
+              if (goodbyeSms !== "sent") goodbyeSms = "failed";
+            }
+          }
+        }
+
         return res.json({
           data: {
             ...data,
+            goodbyeSms,
             settlement: {
               action: parsed.settlementAction,
               reason: parsed.settlementReason,

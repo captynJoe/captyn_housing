@@ -84,7 +84,8 @@ export const landlordRemoveBuildingUserSchema = z.object({
   note: z.string().trim().max(280).optional(),
   settlementAction: moveOutSettlementActionSchema,
   settlementReason: z.string().trim().max(280).optional(),
-  confirmedOutstandingKsh: z.number().int().min(0).max(5_000_000).optional()
+  confirmedOutstandingKsh: z.number().int().min(0).max(5_000_000).optional(),
+  sendGoodbye: z.boolean().optional()
 });
 
 export const adminRevokeLandlordSchema = z.object({

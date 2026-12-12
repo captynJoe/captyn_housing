@@ -5578,3 +5578,140 @@ body.landlord-caretaker-role [data-dashboard-action="add-tenant"] {
 .module-off {
   display: none !important;
 }
+
+/* House page: quick actions and the sheets they open. */
+.room-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.room-actions[hidden],
+.room-actions [hidden] {
+  display: none !important;
+}
+
+.room-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1050;
+  background: rgba(16, 35, 49, 0.42);
+}
+
+.room-sheet {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  z-index: 1051;
+  display: grid;
+  gap: 14px;
+  width: min(480px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  padding: 20px;
+  transform: translate(-50%, -50%);
+  border: 1px solid var(--captyn-line, rgba(16, 35, 49, 0.16));
+  border-radius: 14px;
+  background: var(--captyn-panel-strong, #fff);
+  color: var(--captyn-ink, #0c1327);
+  box-shadow: 0 20px 42px rgba(16, 35, 49, 0.26);
+}
+
+.room-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.room-sheet-head h2 {
+  margin: 0;
+  font-size: 1.2rem;
+}
+
+.room-sheet form,
+.room-sheet-form {
+  display: grid;
+  gap: 12px;
+}
+
+.room-sheet label {
+  display: grid;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.room-sheet-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.room-sheet .room-sheet-choice,
+.room-sheet .room-sheet-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border: 1px solid var(--captyn-line, rgba(16, 35, 49, 0.16));
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.room-sheet .room-sheet-choice:has(input:checked) {
+  border-color: var(--captyn-blue, #12915f);
+  background: var(--captyn-blue-soft, #e2f5ec);
+}
+
+.room-sheet-lead {
+  margin: 0;
+  font-weight: 700;
+}
+
+.room-sheet-figures {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+
+.room-sheet-figures div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.room-sheet-figures dt {
+  color: var(--captyn-muted, #616b85);
+}
+
+.room-sheet-figures dd {
+  margin: 0;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.room-sheet-figures .is-total {
+  padding-top: 8px;
+  border-top: 1px solid var(--captyn-line, rgba(16, 35, 49, 0.16));
+}
+
+.room-sheet-error {
+  margin: 0;
+  color: var(--captyn-red, #c22b1f);
+  font-weight: 600;
+}
+
+.room-billing-block {
+  display: grid;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.room-sheet label,
+.room-sheet .room-sheet-choice,
+.room-sheet .room-sheet-check {
+  text-transform: none;
+  letter-spacing: normal;
+  font-size: 0.95rem;
+}

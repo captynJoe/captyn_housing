@@ -123,6 +123,44 @@ export function rentMonthFigures(input: RentMonthInput): RentMonthFigures {
   };
 }
 
+export interface OwedRentMonth {
+  month: string;
+  // Rent plus any late fee still owed for the month.
+  dueKsh: number;
+  dueDate?: string;
+  overdue: boolean;
+}
+
+// Which months the running balance is made of, oldest first. Payments clear the
+// oldest money first, so the owed months are the newest charged ones. Anything
+// older than `maxMonths` comes back as `olderKsh`.
+export function owedRentMonths(
+  input: Omit<RentMonthInput, "month" | "payments">,
+  maxMonths = 24
+): { months: OwedRentMonth[]; olderKsh: number } {
+  const now = input.now ?? new Date();
+  const currentMonth = monthOf(now.toISOString());
+  const months: OwedRentMonth[] = [];
+  let month = input.cycleMonth;
+  let olderKsh = 0;
+  for (let step = 0; step < maxMonths; step += 1) {
+    const figures = rentMonthFigures({ ...input, month });
+    const dueKsh = figures.dueKsh + figures.penaltyDueKsh;
+    if (dueKsh > 0) {
+      const overdue = figures.dueDate
+        ? ["overdue", "late"].includes(
+            rentStage(figures.dueDate, now, input.schedulePolicy ?? DEFAULT_RENT_SCHEDULE_POLICY)
+          )
+        : month < currentMonth;
+      months.unshift({ month, dueKsh, dueDate: figures.dueDate, overdue });
+    }
+    olderKsh = figures.earlierDueKsh;
+    if (olderKsh <= 0) break;
+    month = shiftMonth(month, -1);
+  }
+  return { months, olderKsh: Math.max(0, olderKsh) };
+}
+
 // The ledger balance that makes a month read as `paidKsh` of its rent paid
 // with `earlierDueKsh` owed from before: the opposite of rentMonthFigures.
 // Rent the ledger already charged for later months stays on top.

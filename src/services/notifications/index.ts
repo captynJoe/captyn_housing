@@ -8,7 +8,7 @@ import type { OutboundMessageService } from "../outboundMessageService.js";
 import type { AutomaticMessageKind } from "../automaticMessageRuleService.js";
 import type { SmsNotificationService } from "./sms.js";
 
-type NotificationCategory = "rent" | "utility" | "support" | "general";
+type NotificationCategory = "rent" | "utility" | "billing" | "support" | "general";
 export type ResidentSmsNotificationKind = AutomaticMessageKind;
 type ResidentVerificationStatus = "verified" | "pending_review" | "rejected";
 
@@ -17,8 +17,20 @@ interface ResidentNotificationRecipient {
   phoneNumber?: string;
   phoneNumbers?: string[];
   roommatePhoneNumbers?: string[];
+  // Set when a roommate shares the house: what each person still owes.
+  sharedHouse?: SharedHouseDues;
   buildingName?: string;
   verificationStatus?: ResidentVerificationStatus;
+}
+
+interface MemberDues {
+  rentKsh: number;
+  utilitiesKsh: number;
+}
+
+export interface SharedHouseDues {
+  tenant: MemberDues;
+  roommates: Array<MemberDues & { phone: string }>;
 }
 
 interface NotificationDeliveryServiceOptions {
@@ -47,6 +59,9 @@ interface NotificationDeliveryServiceOptions {
 
 function classifyNotification(item: Pick<UserNotification, "source" | "dedupeKey">): NotificationCategory {
   const dedupeKey = String(item.dedupeKey ?? "").trim();
+  if (dedupeKey.startsWith("billing-reminder-")) {
+    return "billing";
+  }
   if (item.source === "rent") {
     return "rent";
   }
@@ -68,6 +83,10 @@ function classifySmsNotificationKind(
 ): ResidentSmsNotificationKind {
   const dedupeKey = String(item.dedupeKey ?? "").trim();
 
+  if (dedupeKey.startsWith("billing-reminder-overdue-")) return "overdue_notice";
+  if (dedupeKey.startsWith("billing-reminder-late-fee-")) return "late_fee";
+  if (dedupeKey.startsWith("billing-reminder-")) return "rent_reminder";
+
   if (dedupeKey.startsWith("rent-late-fee-")) {
     return "late_fee";
   }
@@ -87,7 +106,8 @@ function classifySmsNotificationKind(
 
   if (
     dedupeKey.startsWith("rent-payment-") ||
-    dedupeKey.startsWith("utility-payment-")
+    dedupeKey.startsWith("utility-payment-") ||
+    dedupeKey.startsWith("house-payment-")
   ) {
     return "payment_receipt";
   }
@@ -103,18 +123,20 @@ function classifySmsNotificationKind(
   return "general";
 }
 
-// A house's parent or guardian number gets rent texts only: reminders, overdue
-// notices, late fees and rent receipts. Roommates live there, so they get every
-// text the tenant gets.
+// A house's parent or guardian number gets the tenant's rent texts only:
+// reminders, overdue notices, late fees and rent receipts. Roommates live there,
+// so they get every text the tenant gets, except where sharedHouseTargets
+// narrows a bill or receipt to the people it concerns.
 export function reachesParentNumbers(
   item: Pick<UserNotification, "source" | "dedupeKey">
 ): boolean {
-  return classifyNotification(item) === "rent";
+  const category = classifyNotification(item);
+  return category === "rent" || category === "billing";
 }
 
 function isBillingNotification(item: Pick<UserNotification, "source" | "dedupeKey">): boolean {
   const category = classifyNotification(item);
-  return category === "rent" || category === "utility";
+  return category === "rent" || category === "utility" || category === "billing";
 }
 
 function canReceiveBillingNotifications(
@@ -138,6 +160,9 @@ function allowSmsForCategory(
   if (category === "utility") {
     return preferences.utilityEnabled;
   }
+  if (category === "billing") {
+    return preferences.rentEnabled || preferences.utilityEnabled;
+  }
 
   if (category === "support") {
     return preferences.supportEnabled;
@@ -159,9 +184,11 @@ function buildSmsBody(notification: UserNotification, buildingName?: string): st
   // Overdue notices and payment receipts may run to two SMS so the amounts
   // (including the rent, utilities and total due) are never cut off.
   const maxSmsLength = dedupeKey.startsWith("rent-reminder-overdue-") ||
+    dedupeKey.startsWith("billing-reminder-") ||
     dedupeKey.startsWith("rent-promise-due-") ||
     dedupeKey.startsWith("rent-payment-") ||
     dedupeKey.startsWith("utility-payment-") ||
+    dedupeKey.startsWith("house-payment-") ||
     dedupeKey.startsWith("resident-payment-report-")
     ? RESIDENT_CONCATENATED_SMS_MAX_LENGTH
     : RESIDENT_SMS_MAX_LENGTH;
@@ -173,6 +200,56 @@ function buildSmsBody(notification: UserNotification, buildingName?: string): st
   const headingPrefix = heading ? `${heading} ` : "";
   const messageLength = Math.max(0, maxBodyLength - headingPrefix.length - 3);
   return `${headingPrefix}${message.slice(0, messageLength).trimEnd()}...${RESIDENT_PORTAL_SUFFIX}`;
+}
+
+const DUE_NOTICE_KINDS = new Set<ResidentSmsNotificationKind>([
+  "rent_reminder",
+  "utility_reminder",
+  "overdue_notice",
+  "late_fee"
+]);
+
+const phoneKey = (phone: string) => String(phone ?? "").replace(/\D/g, "").slice(-9);
+const money = (value: number) => Math.max(0, Math.round(Number(value) || 0)).toLocaleString("en-US");
+
+// Who gets a bill or receipt in a house with a roommate, and the line about
+// their own share. Due notices go only to people who still owe; a receipt goes
+// to whoever paid (notification.smsTo). Null means send as usual.
+export function sharedHouseTargets(input: {
+  notification: Pick<UserNotification, "source" | "dedupeKey" | "smsTo">;
+  category: NotificationCategory;
+  kind: ResidentSmsNotificationKind;
+  tenantPhones: string[];
+  sharedHouse?: SharedHouseDues;
+}): Array<{ phone: string; note: string }> | null {
+  const { notification, category, kind, sharedHouse } = input;
+  if (!sharedHouse || sharedHouse.roommates.length === 0) return null;
+  const members = [
+    { phones: input.tenantPhones, dues: sharedHouse.tenant },
+    ...sharedHouse.roommates.map((roommate) => ({ phones: [roommate.phone], dues: roommate }))
+  ];
+
+  if (DUE_NOTICE_KINDS.has(kind)) {
+    const owed = (dues: MemberDues) =>
+      category === "rent" ? dues.rentKsh : category === "utility" ? dues.utilitiesKsh : dues.rentKsh + dues.utilitiesKsh;
+    const owing = members.filter((member) => owed(member.dues) > 0);
+    // Shares that say nobody owes are out of step with the bill; send as usual.
+    if (owing.length === 0) return null;
+    return owing.flatMap((member) =>
+      member.phones.map((phone) => ({ phone, note: `Your share: KSh ${money(owed(member.dues))}.` }))
+    );
+  }
+
+  if (kind === "payment_receipt" && notification.smsTo?.length) {
+    const paid = new Set(notification.smsTo.map(phoneKey).filter(Boolean));
+    const payer = members.find((member) => member.phones.some((phone) => paid.has(phoneKey(phone))));
+    if (!payer) return null;
+    const left = payer.dues.rentKsh + payer.dues.utilitiesKsh;
+    const note = left > 0 ? `Your share left: KSh ${money(left)}.` : "Your share is paid.";
+    return payer.phones.map((phone) => ({ phone, note }));
+  }
+
+  return null;
 }
 
 export class NotificationDeliveryService {
@@ -323,15 +400,31 @@ export class NotificationDeliveryService {
         continue;
       }
 
-      const message = buildSmsBody(notification, recipient.buildingName);
-      const extraNumbers = [
-        ...(reachesParentNumbers(notification) ? recipient.phoneNumbers ?? [] : []),
-        ...(recipient.roommatePhoneNumbers ?? [])
-      ];
-      const phoneNumbers = [...new Set([recipient.phoneNumber, ...extraNumbers]
-        .map((phone) => String(phone ?? "").trim())
-        .filter(Boolean))].slice(0, 5);
-      for (const [index, phoneNumber] of phoneNumbers.entries()) {
+      const tenantPhones = [...new Set([
+        recipient.phoneNumber,
+        ...(reachesParentNumbers(notification) ? recipient.phoneNumbers ?? [] : [])
+      ].map((phone) => String(phone ?? "").trim()).filter(Boolean))];
+      const targets = sharedHouseTargets({
+        notification,
+        category,
+        kind,
+        tenantPhones,
+        sharedHouse: recipient.sharedHouse
+      }) ?? [...tenantPhones, ...(recipient.roommatePhoneNumbers ?? [])].map((phone) => ({ phone, note: "" }));
+      const seen = new Set<string>();
+      const sends = targets
+        .map((target) => ({ ...target, phone: String(target.phone ?? "").trim() }))
+        .filter((target) => target.phone && !seen.has(target.phone) && seen.add(target.phone))
+        .slice(0, 5);
+      // A share on a reminder goes first so a long breakdown can't cut it off;
+      // on a receipt it follows what was paid.
+      const withNote = (note: string) =>
+        kind === "payment_receipt" ? `${notification.message} ${note}` : `${note} ${notification.message}`;
+      for (const [index, { phone: phoneNumber, note }] of sends.entries()) {
+        const message = buildSmsBody(
+          note ? { ...notification, message: withNote(note) } : notification,
+          recipient.buildingName
+        );
         const tag = notification.dedupeKey
           ? `${notification.dedupeKey}-${index + 1}`
           : undefined;

@@ -26,6 +26,20 @@ export function formatUtilityPaymentReceipt(input: {
   return `${input.utilityLabel} payment of KSh ${money(input.amountKsh)} received.${input.statusLine ? ` ${input.statusLine}` : ""}`;
 }
 
+// One receipt for a payment split across rent and utilities.
+export function formatHousePaymentReceipt(input: {
+  provider: string;
+  parts: Array<{ label: string; amountKsh: number }>;
+  statusLine: string;
+}): string {
+  const parts = input.parts.filter((part) => Math.round(Number(part.amountKsh) || 0) > 0);
+  const totalKsh = parts.reduce((sum, part) => sum + Math.round(Number(part.amountKsh) || 0), 0);
+  const split = parts.length > 1
+    ? ` (${parts.map((part) => `${part.label} KSh ${money(part.amountKsh)}`).join(", ")})`
+    : parts.length === 1 ? ` for ${parts[0]!.label}` : "";
+  return `${input.provider} received KSh ${money(totalKsh)}${split}.${input.statusLine ? ` ${input.statusLine}` : ""}`;
+}
+
 const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 export function shortMonth(month: string): string {

@@ -539,7 +539,8 @@ export const recordUtilityPaymentSchema = z.object({
   paidAt: z.string().datetime().optional(),
   collectionDestination: collectionDestinationSchema.optional(),
   collectedByName: z.string().trim().max(120).optional(),
-  note: z.string().trim().max(280).optional()
+  note: z.string().trim().max(280).optional(),
+  phoneNumber: kenyaPhoneSchema.optional()
 }).superRefine((value, context) => {
   if (value.collectionDestination === "agent" && !value.collectedByName?.trim()) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ["collectedByName"], message: "Enter the agent who received this payment." });
@@ -1008,7 +1009,9 @@ export const tenantAgreementUpsertSchema = z
 export const landlordResidentPhoneUpdateSchema = z.object({
   phoneNumber: kenyaPhoneSchema,
   additionalPhoneNumbers: z.array(kenyaPhoneSchema).max(2).optional().default([]),
-  roommatePhoneNumbers: z.array(kenyaPhoneSchema).max(2).optional().default([])
+  roommatePhoneNumbers: z.array(kenyaPhoneSchema).max(2).optional().default([]),
+  // The roommate's monthly rent; empty means half.
+  roommateRentShareKsh: z.number().int().min(0).max(500_000).nullable().optional()
 });
 
 export const landlordHousePaymentDayUpdateSchema = z.object({

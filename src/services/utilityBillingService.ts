@@ -43,6 +43,8 @@ export interface UtilityPaymentEvent {
   source?: UtilityPaymentSource;
   collectionDestination?: CollectionDestination;
   collectedByName?: string;
+  // Who paid, when known: the tenant's or a roommate's number.
+  phoneNumber?: string;
 }
 
 export interface UtilityPaymentAllocation {
@@ -2077,7 +2079,8 @@ export class UtilityBillingService {
         createdAt,
         source: input.source,
         collectionDestination: input.collectionDestination ?? (input.source === "mpesa" ? "building_account" : undefined),
-        collectedByName: input.collectedByName?.trim() || undefined
+        collectedByName: input.collectedByName?.trim() || undefined,
+        phoneNumber: input.phoneNumber || undefined
       };
 
       bill.payments.unshift(event);
@@ -2322,7 +2325,8 @@ export class UtilityBillingService {
         paidAt: input.paidAt ?? rollbackEvent?.paidAt,
         note: input.note ?? rollbackEvent?.note,
         source: "manual",
-        collectedByName: rollbackEvent?.collectedByName
+        collectedByName: rollbackEvent?.collectedByName,
+        phoneNumber: rollbackEvent?.phoneNumber
       });
 
       return {
@@ -2342,7 +2346,8 @@ export class UtilityBillingService {
           paidAt: rollbackEvent.paidAt,
           note: rollbackEvent.note,
           source: rollbackEvent.source,
-          collectedByName: rollbackEvent.collectedByName
+          collectedByName: rollbackEvent.collectedByName,
+          phoneNumber: rollbackEvent.phoneNumber
         });
       }
       throw error;
@@ -2750,7 +2755,8 @@ export class UtilityBillingService {
       createdAt: nowIso(),
       source: input.source,
       collectionDestination: input.collectionDestination ?? (input.source === "mpesa" ? "building_account" : undefined),
-      collectedByName: input.collectedByName?.trim() || undefined
+      collectedByName: input.collectedByName?.trim() || undefined,
+      phoneNumber: input.phoneNumber || undefined
     };
   }
 

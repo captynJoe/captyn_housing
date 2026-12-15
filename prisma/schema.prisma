@@ -465,6 +465,8 @@ model TenantAgreement {
   emergencyContactPhone     String?
   messageRecipientPhones    Json                    @default("[]")
   roommatePhones            Json                    @default("[]")
+  roommateRentShareKsh      Int?
+  roommateSince             DateTime?
   leaseStartDate            DateTime?
   leaseEndDate              DateTime?
   monthlyRentKsh            Int?

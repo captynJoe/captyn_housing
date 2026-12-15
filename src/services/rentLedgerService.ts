@@ -109,6 +109,8 @@ export interface RentDueRecord {
   // Rent paid beyond what was owed. Used up by the next charges, and given
   // back if a payment is later moved to the deposit or unrecorded.
   creditKsh?: number;
+  // When the balance last reached zero. Roommate shares count payments after it.
+  clearedAt?: string;
   dueDate: string;
   note?: string;
   openingArrears?: RentOpeningArrears;
@@ -373,6 +375,7 @@ function settleBalance(record: RentDueRecord, deltaKsh: number): void {
     Math.round(Number(deltaKsh) || 0);
   record.balanceKsh = Math.max(0, netKsh);
   record.creditKsh = netKsh < 0 ? -netKsh : undefined;
+  if (record.balanceKsh === 0) record.clearedAt = nowIso();
 }
 
 function addMonthsPreservingUtcDay(value: string, months: number): string {
@@ -536,6 +539,7 @@ export class RentLedgerService {
           monthlyRentKsh: Number(record.monthlyRentKsh ?? 0),
           balanceKsh: Number(record.balanceKsh ?? 0),
           creditKsh: Math.max(0, Math.round(Number(record.creditKsh ?? 0))) || undefined,
+          clearedAt: typeof record.clearedAt === "string" ? record.clearedAt : undefined,
           dueDate: record.dueDate,
           note: record.note,
           openingArrears:
@@ -686,6 +690,7 @@ export class RentLedgerService {
       monthlyRentKsh: input.monthlyRentKsh,
       balanceKsh: input.balanceKsh,
       creditKsh: existing?.creditKsh,
+      clearedAt: input.balanceKsh <= 0 ? nowIso() : existing?.clearedAt,
       dueDate: input.dueDate,
       note: input.note?.trim(),
       openingArrears: options?.openingArrears ?? existing?.openingArrears,
@@ -1143,6 +1148,7 @@ export class RentLedgerService {
     if (previousBalanceKsh > 0) {
       const previous = { ...record };
       record.balanceKsh = 0;
+      record.clearedAt = nowIso();
       record.note = note;
       record.updatedAt = nowIso();
       pushBalanceSet(record, previous, record.updatedAt);

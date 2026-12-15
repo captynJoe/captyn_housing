@@ -68,6 +68,7 @@
             <label>Resident's main phone<input name="phoneNumber" type="tel" inputmode="tel" autocomplete="tel" placeholder="07... or +254..." required /></label>
             <label>Parent or guardian<input name="additionalPhoneNumber" type="tel" inputmode="tel" autocomplete="off" placeholder="07... or +254..." /></label>
             <label>Roommate<input name="roommatePhoneNumber" type="tel" inputmode="tel" autocomplete="off" placeholder="07... or +254..." /></label>
+            <label data-roommate-share hidden>Roommate's monthly rent (KSh)<input name="roommateRentShareKsh" type="number" min="0" max="500000" step="1" inputmode="numeric" placeholder="Half" /></label>
           </div>
           <p id="room-resident-phone-status" class="status-text" aria-live="polite"></p>
           <div class="action-row"><button id="room-resident-phone-submit" type="submit">Update resident number</button></div>

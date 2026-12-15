@@ -60,6 +60,8 @@ export interface UserNotification {
   createdAt: string;
   reportId?: string;
   dedupeKey?: string;
+  // Texts go only to these numbers' person in a shared house (the payer).
+  smsTo?: string[];
 }
 
 interface BuildingSnapshot {
@@ -80,6 +82,7 @@ export interface SystemNotificationInput {
   source: "rent" | "system";
   createdAt?: string;
   dedupeKey?: string;
+  smsTo?: string[];
 }
 
 export interface ListAllReportFilters {
@@ -595,7 +598,8 @@ export class UserSupportService {
       message: item.message,
       level: item.level,
       source: item.source,
-      dedupeKey: item.dedupeKey
+      dedupeKey: item.dedupeKey,
+      ...(item.smsTo?.length ? { smsTo: item.smsTo } : {})
     }));
 
     const inserted = this.insertNotifications(

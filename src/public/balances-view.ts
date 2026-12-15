@@ -2,6 +2,10 @@
 // Built for going room to room: record what was actually paid, correct a balance
 // (tagged "Manually adjusted" with a reason), and mark the room as checked.
 
+import { needsPayer, recordHousePayment, splitUtilityPayment, type HousePayer } from "./house-payment.js";
+
+export { splitUtilityPayment };
+
 export interface BalanceAdjustmentInfo {
   kind: "rent" | "utility" | "deposit";
   previousKsh: number;
@@ -22,6 +26,8 @@ export interface BalanceRow {
   deposit: { balanceKsh: number; requiredKsh: number; paidKsh: number };
   utilities: { water: number; electricity: number; total: number };
   totalKsh: number;
+  // Tenant and roommate, when a roommate shares the house.
+  payers?: HousePayer[];
   lastAdjustment: BalanceAdjustmentInfo | null;
   checkedAt: string | null;
 }
@@ -82,25 +88,6 @@ export function filterRows(
 
 // Splits a utility payment across meters: water first, then electricity, any excess
 // on water (it is kept as credit there).
-export function splitUtilityPayment(
-  amountKsh: number,
-  balances: { water: number; electricity: number }
-): Array<{ utilityType: "water" | "electricity"; amountKsh: number }> {
-  const amount = Math.max(0, Math.round(amountKsh));
-  if (amount <= 0) {
-    return [];
-  }
-  const toElectricity = Math.min(
-    Math.max(0, balances.electricity),
-    Math.max(0, amount - Math.max(0, balances.water))
-  );
-  const toWater = amount - toElectricity;
-  return [
-    ...(toWater > 0 ? [{ utilityType: "water" as const, amountKsh: toWater }] : []),
-    ...(toElectricity > 0 ? [{ utilityType: "electricity" as const, amountKsh: toElectricity }] : [])
-  ];
-}
-
 function escapeHtml(value: unknown): string {
   return String(value ?? "")
     .replace(/&/g, "&amp;")
@@ -192,13 +179,14 @@ export function createBalancesView(deps: BalancesViewDeps) {
 
   function renderPayPanel(row: BalanceRow) {
     const hasUtilities = row.utilities.total > 0;
-    const targets: Array<"rent" | "utility" | "deposit"> = balanceType === "rent"
+    const targets: Array<"both" | "rent" | "utility" | "deposit"> = balanceType === "rent"
       ? ["rent"]
       : balanceType === "utilities"
         ? ["utility"]
         : balanceType === "deposit"
           ? row.deposit.balanceKsh > 0 ? ["deposit"] : []
           : [
+              ...(row.rent && hasUtilities ? ["both" as const] : []),
               ...(row.rent ? ["rent" as const] : []),
               ...(hasUtilities ? ["utility" as const] : []),
               ...(row.deposit.balanceKsh > 0 ? ["deposit" as const] : [])
@@ -212,7 +200,10 @@ export function createBalancesView(deps: BalancesViewDeps) {
         ? "deposit"
         : hasUtilities && !row.rent
           ? "utility"
-          : "rent";
+          : hasUtilities && (row.rent?.balanceKsh ?? 0) > 0 && row.utilities.total > 0
+            ? "both"
+            : "rent";
+    const payers = row.payers ?? [];
     return `<form class="bal-panel" data-panel="pay">
       <div class="bal-fields">
         <label>Amount (KSh)
@@ -220,9 +211,16 @@ export function createBalancesView(deps: BalancesViewDeps) {
         </label>
         <label>For
           <select name="target" class="bal-input">
-            ${targets.map((target) => `<option value="${target}"${target === selectedTarget ? " selected" : ""}>${target === "rent" ? "Rent" : target === "deposit" ? "Rent deposit" : "Utilities"}</option>`).join("")}
+            ${targets.map((target) => `<option value="${target}"${target === selectedTarget ? " selected" : ""}>${target === "both" ? "Rent + utilities" : target === "rent" ? "Rent" : target === "deposit" ? "Rent deposit" : "Utilities"}</option>`).join("")}
           </select>
         </label>
+        ${payers.length > 1 ? `<label>Paid by
+          <select name="payer" class="bal-input">
+            <option value="">Choose</option>
+            ${payers.map((payer) => `<option value="${escapeHtml(payer.phone)}">${escapeHtml(payer.label)} · owes ${money(payer.rentKsh + payer.utilitiesKsh)}</option>`).join("")}
+            <option value="both">Both</option>
+          </select>
+        </label>` : ""}
         <label>Method
           <select name="provider" class="bal-input">
             <option value="cash">Cash</option>
@@ -509,58 +507,37 @@ export function createBalancesView(deps: BalancesViewDeps) {
       return;
     }
 
+    const payers = row.payers ?? [];
+    const rentOwedKsh = row.rent?.balanceKsh ?? 0;
+    const owedKsh = target === "both"
+      ? rentOwedKsh + row.utilities.total
+      : target === "rent" ? rentOwedKsh : target === "utility" ? row.utilities.total : 0;
+    const payer = String(data.get("payer") ?? "");
+    if (target !== "deposit" && needsPayer(payers, amount, owedKsh) && !payer) {
+      deps.onError(new Error("Choose who paid."), "Who paid?");
+      return;
+    }
+    // Rent + utilities: rent first, the rest to utilities, anything over to rent.
+    const toUtilities = target === "utility"
+      ? amount
+      : target === "both" ? Math.min(row.utilities.total, Math.max(0, amount - rentOwedKsh)) : 0;
+    const toRent = target === "rent" || target === "both" ? amount - toUtilities : 0;
+
     await withBusy(houseNumber, async () => {
       try {
-        const house = encodeURIComponent(houseNumber);
-        const query = `buildingId=${encodeURIComponent(buildingId)}`;
-        if (target === "rent") {
-          await deps.requestJson(`/api/landlord/rent/${house}/payments?${query}`, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({
-              buildingId,
-              amountKsh: amount,
-              provider,
-              providerReference: reference || undefined
-            })
-          });
-        } else if (target === "deposit") {
-          await deps.requestJson(`/api/landlord/rent/${house}/payments?${query}`, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({
-              buildingId,
-              amountKsh: amount,
-              depositAmountKsh: amount,
-              provider,
-              providerReference: reference || undefined
-            })
-          });
-        } else {
-          const parts = splitUtilityPayment(amount, row.utilities);
-          for (const [index, part] of parts.entries()) {
-            await deps.requestJson(
-              `/api/landlord/utilities/${part.utilityType}/${house}/payments?${query}`,
-              {
-                method: "POST",
-                headers: { "content-type": "application/json" },
-                body: JSON.stringify({
-                  buildingId,
-                  amountKsh: part.amountKsh,
-                  provider,
-                  providerReference: reference
-                    ? parts.length > 1
-                      ? `${reference}-${index + 1}`
-                      : reference
-                    : undefined,
-                  note: "Recorded on the Balances page."
-                })
-              }
-            );
-          }
-        }
+        await recordHousePayment(deps.requestJson, {
+          buildingId,
+          houseNumber,
+          rentKsh: toRent,
+          depositKsh: target === "deposit" ? amount : 0,
+          utilities: splitUtilityPayment(toUtilities, row.utilities),
+          provider,
+          reference: reference || undefined,
+          phoneNumber: payer && payer !== "both" ? payer : undefined,
+          note: "Recorded on the Balances page."
+        });
         openPanel = null;
-        deps.onStatus(`Recorded ${money(amount)} ${target === "rent" ? "rent" : target === "deposit" ? "rent deposit" : "utility"} payment for house ${houseNumber}.`);
+        deps.onStatus(`Recorded ${money(amount)} ${target === "both" ? "rent and utility" : target === "rent" ? "rent" : target === "deposit" ? "rent deposit" : "utility"} payment for house ${houseNumber}.`);
         deps.onSaved?.();
         await load();
       } catch (error) {

@@ -227,6 +227,8 @@ type TenantAgreementRecord = Prisma.TenantAgreementGetPayload<{
     emergencyContactPhone: true;
     messageRecipientPhones: true;
     roommatePhones: true;
+    roommateRentShareKsh: true;
+    roommateSince: true;
     leaseStartDate: true;
     leaseEndDate: true;
     monthlyRentKsh: true;
@@ -294,6 +296,8 @@ function mapTenantAgreement(record: TenantAgreementRecord) {
     emergencyContactPhone: record.emergencyContactPhone ?? undefined,
     messageRecipientPhones: normalizeStringList(record.messageRecipientPhones).slice(0, 2),
     roommatePhones: normalizeStringList(record.roommatePhones).slice(0, 2),
+    roommateRentShareKsh: record.roommateRentShareKsh ?? undefined,
+    roommateSince: record.roommateSince?.toISOString(),
     leaseStartDate: toDateOnlyString(record.leaseStartDate),
     leaseEndDate: toDateOnlyString(record.leaseEndDate),
     monthlyRentKsh: record.monthlyRentKsh ?? undefined,
@@ -2634,6 +2638,8 @@ export class UserAccountService {
         emergencyContactPhone: true,
         messageRecipientPhones: true,
         roommatePhones: true,
+        roommateRentShareKsh: true,
+        roommateSince: true,
         leaseStartDate: true,
         leaseEndDate: true,
         monthlyRentKsh: true,
@@ -2673,10 +2679,13 @@ export class UserAccountService {
     phoneNumber: string;
     additionalPhoneNumbers?: string[];
     roommatePhoneNumbers?: string[];
+    // Undefined keeps the saved share; null means half.
+    roommateRentShareKsh?: number | null;
   }) {
     const houseNumber = normalizeHouseNumber(input.houseNumber);
     const phoneNumber = normalizeKenyaPhone(input.phoneNumber);
-    // Parent numbers get rent texts; roommates get what the tenant gets.
+    // Parent numbers get the tenant's rent texts; roommates get texts about
+    // their own share.
     const additionalPhoneNumbers = [...new Set(
       (input.additionalPhoneNumbers ?? [])
         .map(normalizeKenyaPhone)
@@ -2716,19 +2725,35 @@ export class UserAccountService {
       }
       const currentAgreement = await tx.tenantAgreement.findUnique({
         where: { tenancyId: tenancy.id },
-        select: { id: true }
+        select: { id: true, roommatePhones: true, roommateRentShareKsh: true, roommateSince: true }
       });
+      // Shares start counting payments from when the roommate moved in.
+      const previousRoommates = normalizeStringList(currentAgreement?.roommatePhones);
+      const roommatesChanged =
+        previousRoommates.length !== roommatePhoneNumbers.length ||
+        roommatePhoneNumbers.some((phone) => !previousRoommates.includes(phone));
+      const roommateSince = roommatePhoneNumbers.length === 0
+        ? null
+        : roommatesChanged || !currentAgreement?.roommateSince
+          ? new Date()
+          : currentAgreement.roommateSince;
+      const roommateRentShareKsh = roommatePhoneNumbers.length === 0
+        ? null
+        : input.roommateRentShareKsh === undefined
+          ? currentAgreement?.roommateRentShareKsh ?? null
+          : input.roommateRentShareKsh;
+      const roommateFields = { roommatePhones: roommatePhoneNumbers, roommateRentShareKsh, roommateSince };
       if (currentAgreement || additionalPhoneNumbers.length > 0 || roommatePhoneNumbers.length > 0) {
         await tx.tenantAgreement.upsert({
           where: { tenancyId: tenancy.id },
-          update: { messageRecipientPhones: additionalPhoneNumbers, roommatePhones: roommatePhoneNumbers },
+          update: { messageRecipientPhones: additionalPhoneNumbers, ...roommateFields },
           create: {
             tenancyId: tenancy.id,
             buildingId: input.buildingId,
             houseNumber,
             residentUserId: tenancy.userId,
             messageRecipientPhones: additionalPhoneNumbers,
-            roommatePhones: roommatePhoneNumbers,
+            ...roommateFields,
             status: "not_requested"
           }
         });
@@ -2743,7 +2768,8 @@ export class UserAccountService {
         phoneNumber: updated.phone,
         phoneChanged,
         messageRecipientPhones: additionalPhoneNumbers,
-        roommatePhones: roommatePhoneNumbers
+        roommatePhones: roommatePhoneNumbers,
+        roommateRentShareKsh: roommateFields.roommateRentShareKsh
       };
     });
   }
@@ -2976,6 +3002,8 @@ export class UserAccountService {
         emergencyContactPhone: true,
         messageRecipientPhones: true,
         roommatePhones: true,
+        roommateRentShareKsh: true,
+        roommateSince: true,
         leaseStartDate: true,
         leaseEndDate: true,
         monthlyRentKsh: true,

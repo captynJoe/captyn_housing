@@ -3,6 +3,8 @@
 // tenant, record a promise, correct the balance and move out. Each opens a
 // sheet over the page; the balance confirm dialog still opens above it.
 
+import { needsPayer, recordHousePayment, splitUtilityPayment } from "./house-payment.js";
+
 const PROVIDERS = [
   ["cash", "Cash"],
   ["mpesa", "M-PESA"],
@@ -96,27 +98,53 @@ export function initRoomActions(deps) {
     const { config, agreement } = house();
     const manualRent = config.allowManualRentPosting !== false;
     const manualUtility = config.allowManualUtilityPosting !== false;
+    const rent = manualRent && config.rentEnabled !== false;
+    const water = manualUtility && config.waterEnabled !== false;
+    const electricity = manualUtility && config.electricityEnabled === true;
     const targets = [];
-    if (manualRent && config.rentEnabled !== false) targets.push(["rent", "Rent"]);
+    if (rent && (water || electricity)) targets.push(["both", "Rent + utilities"]);
+    if (rent) targets.push(["rent", "Rent"]);
     if (manualRent && Number(agreement.depositKsh ?? 0) > 0) targets.push(["deposit", "Deposit"]);
-    if (manualUtility && config.waterEnabled !== false) targets.push(["water", "Water"]);
-    if (manualUtility && config.electricityEnabled === true) targets.push(["electricity", "Electricity"]);
+    if (water) targets.push(["water", "Water"]);
+    if (electricity) targets.push(["electricity", "Electricity"]);
     return targets;
   }
 
+  const wholeKsh = (value) => Math.max(0, Math.round(Number(value) || 0));
+
   function openRecordPayment() {
+    const { room } = house();
     const targets = paymentTargets();
+    const payers = Array.isArray(room.payers) ? room.payers : [];
+    const rentOwed = wholeKsh(room.rentBalanceKsh);
+    const utilityOwed = {
+      water: wholeKsh(room.utilityOpenKsh?.water),
+      electricity: wholeKsh(room.utilityOpenKsh?.electricity),
+      total: wholeKsh(room.utilityOpenKsh?.total ?? room.utilityBalanceKsh)
+    };
+    // Rent + utilities first when the house owes both.
+    const preferred = targets.find(([value]) => value === "both") && rentOwed > 0 && utilityOwed.total > 0 ? "both" : targets.find(([value]) => value !== "both")?.[0];
     const today = new Date().toISOString().slice(0, 10);
+    const amountInput = (name, label, value) =>
+      `<label>${escapeHtml(label)}<input name="${name}" type="number" min="0" max="500000" step="1" inputmode="numeric"${value > 0 ? ` value="${value}"` : ""} /></label>`;
     const sheet = openSheet(
       "Record payment",
       `<form class="room-sheet-form" novalidate>
         <div class="room-sheet-choices" role="group" aria-label="Payment for">
           ${targets
-            .map(([value, label], index) => `<label class="room-sheet-choice"><input type="radio" name="target" value="${value}"${index === 0 ? " checked" : ""} /> ${escapeHtml(label)}</label>`)
+            .map(([value, label]) => `<label class="room-sheet-choice"><input type="radio" name="target" value="${value}"${value === preferred ? " checked" : ""} /> ${escapeHtml(label)}</label>`)
             .join("")}
         </div>
-        <label>Amount (KSh)<input name="amount" type="number" min="1" max="500000" step="1" inputmode="numeric" required /></label>
-        <div class="room-sheet-choices" role="group" aria-label="Paid by">
+        <div data-amount-single>${amountInput("amount", "Amount (KSh)", 0)}</div>
+        <div data-amount-both hidden>
+          ${amountInput("rentAmount", "Rent (KSh)", rentOwed)}
+          ${amountInput("utilityAmount", "Utilities (KSh)", utilityOwed.total)}
+        </div>
+        <div class="room-sheet-choices" role="group" aria-label="Who paid" data-payer hidden>
+          ${payers.map((payer) => `<label class="room-sheet-choice"><input type="radio" name="payer" value="${escapeHtml(payer.phone)}" /> ${escapeHtml(payer.label)} · owes ${escapeHtml(formatCurrency(wholeKsh(payer.rentKsh) + wholeKsh(payer.utilitiesKsh)))}</label>`).join("")}
+          <label class="room-sheet-choice"><input type="radio" name="payer" value="both" /> Both</label>
+        </div>
+        <div class="room-sheet-choices" role="group" aria-label="Method">
           ${PROVIDERS.map(([value, label], index) => `<label class="room-sheet-choice"><input type="radio" name="provider" value="${value}"${index === 0 ? " checked" : ""} /> ${escapeHtml(label)}</label>`).join("")}
         </div>
         <label data-reference hidden>M-PESA or bank code<input name="reference" type="text" maxlength="120" autocomplete="off" /></label>
@@ -127,54 +155,79 @@ export function initRoomActions(deps) {
     );
     const form = sheet.querySelector("form");
     const referenceField = sheet.querySelector("[data-reference]");
-    const syncReference = () => {
-      const provider = new FormData(form).get("provider");
-      referenceField.hidden = provider === "cash";
+    const singleField = sheet.querySelector("[data-amount-single]");
+    const bothFields = sheet.querySelector("[data-amount-both]");
+    const payerField = sheet.querySelector("[data-payer]");
+
+    const read = () => {
+      const data = new FormData(form);
+      const target = String(data.get("target") ?? "");
+      const rentKsh = target === "both" ? wholeKsh(data.get("rentAmount")) : target === "rent" ? wholeKsh(data.get("amount")) : 0;
+      const utilityKsh = target === "both" ? wholeKsh(data.get("utilityAmount")) : 0;
+      const amount = target === "both" ? rentKsh + utilityKsh : wholeKsh(data.get("amount"));
+      const owed = target === "both"
+        ? rentOwed + utilityOwed.total
+        : target === "rent" ? rentOwed : target === "water" || target === "electricity" ? utilityOwed[target] : 0;
+      return { data, target, rentKsh, utilityKsh, amount, owed };
     };
-    form.addEventListener("change", syncReference);
+    // Ask who paid when a roommate shares the house, unless the payment
+    // clears everything the house owes.
+    const sync = () => {
+      const { data, target, amount, owed } = read();
+      referenceField.hidden = data.get("provider") === "cash";
+      singleField.hidden = target === "both";
+      bothFields.hidden = target !== "both";
+      payerField.hidden = target === "deposit" || amount <= 0 || !needsPayer(payers, amount, owed);
+    };
+    form.addEventListener("change", sync);
+    form.addEventListener("input", sync);
+    sync();
     if (targets.length === 0) {
       sheetError(sheet, "Recording payments by hand is off for this building.");
       form.querySelector("button[type=submit]").disabled = true;
     }
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      const data = new FormData(form);
-      const target = String(data.get("target") ?? "");
-      const amount = Math.round(Number(data.get("amount")));
+      const { data, target, rentKsh, utilityKsh, amount } = read();
       const provider = String(data.get("provider") ?? "cash");
       const reference = String(data.get("reference") ?? "").trim().toUpperCase();
       const paidOn = String(data.get("paidOn") ?? "");
+      const payer = String(data.get("payer") ?? "");
       if (!target) return sheetError(sheet, "Choose what the payment is for.");
       if (!amount || amount <= 0) return sheetError(sheet, "Enter the amount paid.");
+      if (!payerField.hidden && !payer) return sheetError(sheet, "Choose who paid.");
       if (provider !== "cash" && !reference) return sheetError(sheet, "Enter the M-PESA or bank code.");
       const { buildingId, houseNumber } = house();
       const paidAt = paidOn && paidOn !== today ? new Date(`${paidOn}T12:00:00+03:00`).toISOString() : undefined;
-      const query = `buildingId=${encodeURIComponent(buildingId)}`;
-      const houseSegment = encodeURIComponent(houseNumber);
       const button = form.querySelector("button[type=submit]");
       button.disabled = true;
       sheetError(sheet, "");
       try {
-        const common = { buildingId, amountKsh: amount, provider, providerReference: reference || undefined, paidAt };
-        if (target === "rent" || target === "deposit") {
-          await requestJson(`/api/landlord/rent/${houseSegment}/payments?${query}`, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify(target === "deposit" ? { ...common, depositAmountKsh: amount } : common)
-          });
-        } else {
-          await requestJson(`/api/landlord/utilities/${target}/${houseSegment}/payments?${query}`, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify(common)
-          });
-        }
+        await recordHousePayment(requestJson, {
+          buildingId,
+          houseNumber,
+          rentKsh,
+          depositKsh: target === "deposit" ? amount : 0,
+          utilities: target === "both"
+            ? splitUtilityPayment(utilityKsh, utilityOwed)
+            : target === "water" || target === "electricity" ? [{ utilityType: target, amountKsh: amount }] : [],
+          provider,
+          reference: reference || undefined,
+          paidAt,
+          phoneNumber: !payerField.hidden && payer !== "both" ? payer : undefined
+        });
         closeSheet();
-        say(`Recorded ${formatCurrency(amount)} ${target} payment.`);
+        say(`Recorded ${formatCurrency(amount)} ${target === "both" ? "rent and utility" : target} payment.`);
         await reload();
       } catch (error) {
         button.disabled = false;
         sheetError(sheet, error instanceof Error ? error.message : "Could not record the payment.");
+        // Part of a split payment may have been recorded; show the new balance.
+        try {
+          await reload();
+        } catch {
+          // The error above is what matters.
+        }
       }
     });
   }

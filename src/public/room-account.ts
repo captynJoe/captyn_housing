@@ -1508,6 +1508,12 @@ function renderManagementForms(payload) {
     roomResidentPhoneFormEl.querySelectorAll('input[name="roommatePhoneNumber"]').forEach((input, index) => {
       if (input instanceof HTMLInputElement) input.value = roommatePhones[index] ?? "";
     });
+    setFormFieldValue(
+      roomResidentPhoneFormEl,
+      "roommateRentShareKsh",
+      room.roommateRentShareKsh == null ? "" : String(room.roommateRentShareKsh)
+    );
+    syncRoommateShareField();
     setFormControlsEnabled(roomResidentPhoneFormEl, canEditAgreement);
     if (roomResidentPhoneSubmitEl instanceof HTMLButtonElement) {
       roomResidentPhoneSubmitEl.disabled = !canEditAgreement || state.formSaving;
@@ -2288,6 +2294,15 @@ function describeMissingFinalizeFields(payload) {
   return missing;
 }
 
+// The roommate's rent share shows once there is a roommate number.
+function syncRoommateShareField() {
+  if (!(roomResidentPhoneFormEl instanceof HTMLFormElement)) return;
+  const field = roomResidentPhoneFormEl.querySelector("[data-roommate-share]");
+  const hasRoommate = [...roomResidentPhoneFormEl.querySelectorAll('input[name="roommatePhoneNumber"]')]
+    .some((input) => input instanceof HTMLInputElement && input.value.trim() !== "");
+  if (field instanceof HTMLElement) field.hidden = !hasRoommate;
+}
+
 async function saveResidentPhone(event) {
   event.preventDefault();
   if (!(roomResidentPhoneFormEl instanceof HTMLFormElement) || state.formSaving || !canEditTenantDetails()) return;
@@ -2301,13 +2316,19 @@ async function saveResidentPhone(event) {
     .map((value) => String(value ?? "").trim())
     .filter(Boolean)
     .slice(0, 2);
+  const shareValue = String(formData.get("roommateRentShareKsh") ?? "").trim();
+  const roommateRentShareKsh = roommatePhoneNumbers.length > 0 && shareValue !== "" ? Math.round(Number(shareValue)) : null;
   if (!phoneNumber) return;
   setRoomFormsSaving(true);
   if (roomResidentPhoneStatusEl instanceof HTMLElement) roomResidentPhoneStatusEl.textContent = "Updating resident phone number…";
   try {
     await requestJson(
       `/api/landlord/buildings/${encodeURIComponent(state.buildingId)}/houses/${encodeURIComponent(state.houseNumber)}/resident-phone`,
-      { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ phoneNumber, additionalPhoneNumbers, roommatePhoneNumbers }) }
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phoneNumber, additionalPhoneNumbers, roommatePhoneNumbers, roommateRentShareKsh })
+      }
     );
     if (roomResidentPhoneStatusEl instanceof HTMLElement) roomResidentPhoneStatusEl.textContent = "Phone recipients updated. If the main number changed, the resident must sign in again using the new number.";
     await loadRoomAccount();
@@ -3052,6 +3073,7 @@ roomBillingHoldScopeEl?.addEventListener("change", syncBillingHoldUtilityVisibil
 roomBillingHoldFormEl?.addEventListener("submit", createBillingHold);
 roomBillingHoldsEl?.addEventListener("click", handleBillingHoldClick);
 roomResidentPhoneFormEl?.addEventListener("submit", saveResidentPhone);
+roomResidentPhoneFormEl?.addEventListener("input", syncRoommateShareField);
 roomMoveOutNoticeFormEl?.addEventListener("submit", saveMoveOutNotice);
 roomPaymentDayFormEl?.addEventListener("submit", savePaymentDay);
 roomAgreementFormEl?.addEventListener("submit", saveRoomAgreement);

@@ -4,7 +4,7 @@ import { loadBuildingSetupStatus, startBuildingSetup } from "./landlord-setup.js
 import { notifyError, notifyStatus } from "./notifications.js?v=62acc56b74";
 import { applyHouseSheetImport, buildXlsx, describeHouseSheetPlan, houseSheetRowsFromRegistry, houseSheetTable, parseHouseSheet, prepareHouseSheetImport, readSpreadsheet } from "./house-sheet.js?v=3b029b9a8a";
 import { createMeterReadingsView } from "./meter-readings.js?v=4568140d42";
-import { createBalancesView } from "./balances-view.js?v=78008eeafa";
+import { createBalancesView } from "./balances-view.js?v=f570ecbff0";
 import { createUploadedImageGallery, renderSelectedImagePreviews, uploadImageFiles, validateImageFiles } from "./media-upload.js?v=549f6d7675";
 import { applyDocumentBranding, getLandlordPortalTitle, getLandlordShellBrand } from "./portal-branding.js?v=45c0f73cd0";
 const LANDLORD_SW_URL = "/resident-sw.js?v=c3d081b975";

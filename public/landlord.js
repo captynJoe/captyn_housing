@@ -2,6 +2,7 @@ import { initResponsiveTables } from "./mobile-table.js?v=3e39d752dc";
 import { askHouseBalanceDecision } from "./choice-dialog.js?v=51d74556a7";
 import { loadBuildingSetupStatus, startBuildingSetup } from "./landlord-setup.js?v=dc44be51f2";
 import { notifyError, notifyStatus } from "./notifications.js?v=62acc56b74";
+import { composeSmsText, describeSmsCost } from "./sms-parts.js?v=839fd2a626";
 import { applyHouseSheetImport, buildXlsx, describeHouseSheetPlan, houseSheetRowsFromRegistry, houseSheetTable, parseHouseSheet, prepareHouseSheetImport, readSpreadsheet } from "./house-sheet.js?v=3b029b9a8a";
 import { createMeterReadingsView } from "./meter-readings.js?v=4568140d42";
 import { createBalancesView } from "./balances-view.js?v=f570ecbff0";
@@ -600,7 +601,8 @@ const state = {
     messageCenterSms: {
         enabled: false,
         provider: "",
-        senderId: ""
+        senderId: "",
+        pricePerPartKsh: null
     },
     automaticMessageRules: {
         buildingId: "",
@@ -1064,7 +1066,8 @@ function setMessageCenterData(data = {}) {
     state.messageCenterSms = {
         enabled: Boolean(data.sms?.enabled),
         provider: String(data.sms?.provider ?? ""),
-        senderId: String(data.sms?.senderId ?? "")
+        senderId: String(data.sms?.senderId ?? ""),
+        pricePerPartKsh: Number(data.sms?.pricePerPartKsh) || null
     };
     state.messages = Array.isArray(data.messages) ? data.messages : [];
     if (data.automaticRules) {
@@ -1415,10 +1418,12 @@ function updateMessageCharacterCount() {
     const title = String(messageTitleEl?.value ?? "").trim();
     const body = String(messageBodyEl?.value ?? "").trim();
     const length = title ? `${title}: ${body}`.length : body.length;
-    const overLimit = length > 320;
+    const overLimit = length > 1000;
     const hasUnfilledFields = /\[[^\]]+\]/.test(`${title} ${body}`);
-    messageCharacterCountEl.textContent = `${length}/320${hasUnfilledFields ? " · Replace bracketed fields" : ""}`;
+    const cost = describeSmsCost(composeSmsText(title, body), state.messageCenterSms?.pricePerPartKsh);
+    messageCharacterCountEl.textContent = `${length}/1000${cost.label ? ` · ${cost.label}` : ""}${hasUnfilledFields ? " · Replace bracketed fields" : ""}`;
     messageCharacterCountEl.classList.toggle("is-over-limit", overLimit);
+    messageCharacterCountEl.classList.toggle("is-multi-sms", !overLimit && cost.parts > 1);
     if (messageSendBtnEl instanceof HTMLButtonElement) {
         const phoneScope = String(messageRecipientScopeEl?.value || "room") === "phone";
         const phoneNumbers = getMessagePhoneNumbers();
@@ -1450,7 +1455,7 @@ function renderMessageCenter() {
         const title = String(messageTitleEl?.value || "").trim();
         const body = String(messageBodyEl?.value || "").trim();
         const length = title ? `${title}: ${body}`.length : body.length;
-        messageSendBtnEl.disabled = !sms.enabled || state.buildings.length === 0 || !body || length > 320;
+        messageSendBtnEl.disabled = !sms.enabled || state.buildings.length === 0 || !body || length > 1000;
         messageSendBtnEl.textContent = state.messageDraftId ? "Send Draft" : "Send SMS";
     }
     if (messageDraftBtnEl instanceof HTMLButtonElement) {
@@ -4592,8 +4597,8 @@ async function submitMessageCenter(event) {
         showError("Message is required.");
         return;
     }
-    if (messageLength > 320) {
-        showError("Keep the title and message within 320 characters combined.");
+    if (messageLength > 1000) {
+        showError("Keep the title and message within 1000 characters combined.");
         return;
     }
     if (state.messageDraftId) {

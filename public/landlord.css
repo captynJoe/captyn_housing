@@ -5715,3 +5715,9 @@ body.landlord-caretaker-role [data-dashboard-action="add-tenant"] {
   letter-spacing: normal;
   font-size: 0.95rem;
 }
+
+#message-character-count.is-multi-sms,
+.status-text.is-multi-sms {
+  color: #9a5b00;
+  font-weight: 700;
+}

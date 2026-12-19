@@ -1,7 +1,7 @@
 import { applyDocumentBranding, getLandlordPortalTitle, getLandlordShellBrand } from "./portal-branding.js?v=45c0f73cd0";
 import { notifyError, notifyStatus } from "./notifications.js?v=62acc56b74";
 import { askHouseBalanceDecision } from "./choice-dialog.js?v=51d74556a7";
-import { initRoomActions } from "./room-actions.js?v=fe1db191b4";
+import { initRoomActions } from "./room-actions.js?v=9837dd443c";
 import { createUploadedImageGallery, renderSelectedImagePreviews, uploadImageFiles, validateImageFiles } from "./media-upload.js?v=549f6d7675";
 const roomAccountTagEl = document.getElementById("room-account-tag");
 const roomAccountTitleEl = document.getElementById("room-account-title");

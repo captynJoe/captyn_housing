@@ -368,6 +368,8 @@ const talksasaSenderId = String(process.env.TALKSASA_SENDER_ID ?? "").trim();
 const talksasaBaseUrl = String(process.env.TALKSASA_BASE_URL ?? "").trim();
 const talksasaSendPath = String(process.env.TALKSASA_SEND_PATH ?? "").trim();
 const talksasaTimeoutMs = Number(process.env.TALKSASA_HTTP_TIMEOUT_MS ?? 12000);
+// What one SMS part (160 plain characters) costs; unset shows only the part count.
+const smsPricePerPartKsh = Number(process.env.SMS_PRICE_PER_PART_KSH ?? "") || null;
 const notificationSweepToken = String(process.env.NOTIFICATION_SWEEP_TOKEN ?? "").trim();
 const ADMIN_AUTH_STATE_KEY = "admin_auth_v1";
 const RENT_LEDGER_STATE_KEY = "rent_ledger_v1";
@@ -6724,7 +6726,8 @@ async function bootstrap() {
       sms: {
         enabled: smsNotificationService.isEnabled(),
         provider: smsNotificationService.getProvider(),
-        senderId: smsNotificationService.getSenderId()
+        senderId: smsNotificationService.getSenderId(),
+        pricePerPartKsh: smsPricePerPartKsh
       },
       automaticRules,
       messages: [...orderedDrafts, ...orderedSentMessages].map(mapOutboundMessageForClient)
@@ -6903,7 +6906,7 @@ async function bootstrap() {
         ?.slice(0, 24) || "there";
     const houseNumber = normalizeHouseNumber(String(input.houseNumber ?? "room"));
     const fullMessage = `Resident Account: Hi ${firstName}, billing is set up for house ${houseNumber}. Open ${input.residentUrl} and verify this phone to access your records.`;
-    if (fullMessage.length <= 320) {
+    if (fullMessage.length <= 1000) {
       return fullMessage;
     }
 
@@ -12412,7 +12415,7 @@ async function bootstrap() {
       if (!currentTenancy || paidAtMs < currentTenancy.createdAt.getTime() ||
         (input.recipientUserId && currentTenancy.userId !== input.recipientUserId)) return;
       const composedBody = `${input.title}: ${input.body}`;
-      if (composedBody.length > 320) return;
+      if (composedBody.length > 1000) return;
       messageDraftService.create({
         provider: smsNotificationService.getProvider(),
         source: "system",
@@ -12562,7 +12565,7 @@ async function bootstrap() {
       const body = parsed.message.trim();
       const title = parsed.title?.trim() || undefined;
       const composedBody = title ? `${title}: ${body}` : body;
-      if (composedBody.length > 320) return res.status(400).json({ error: "Title and message must fit within 320 characters." });
+      if (composedBody.length > 1000) return res.status(400).json({ error: "Title and message must fit within 1000 characters." });
       const recipient = recipients[0];
       const draft = messageDraftService.create({
         provider: smsNotificationService.getProvider(), source: "manual", category: "general",
@@ -12590,8 +12593,8 @@ async function bootstrap() {
       }
       const parsed = landlordMessageDraftUpdateSchema.parse(req.body ?? {});
       const title = parsed.title?.trim() || undefined;
-      if ((title ? `${title}: ${parsed.message}` : parsed.message).length > 320) {
-        return res.status(400).json({ error: "Title and message must fit within 320 characters." });
+      if ((title ? `${title}: ${parsed.message}` : parsed.message).length > 1000) {
+        return res.status(400).json({ error: "Title and message must fit within 1000 characters." });
       }
       const draft = messageDraftService.update(existing.id, { title, body: parsed.message });
       if (!draft) return res.status(404).json({ error: "Message draft not found." });
@@ -12621,7 +12624,7 @@ async function bootstrap() {
       const title = content.title?.trim() || undefined;
       const text = content.message.trim();
       const messageBody = title ? `${title}: ${text}` : text;
-      if (messageBody.length > 320) return res.status(400).json({ error: "Title and message must fit within 320 characters." });
+      if (messageBody.length > 1000) return res.status(400).json({ error: "Title and message must fit within 1000 characters." });
       if (draft.recipientKind !== "room" || !draft.houseNumber) {
         return res.status(400).json({ error: "This draft is not addressed to a single house." });
       }

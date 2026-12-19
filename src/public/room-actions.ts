@@ -4,6 +4,7 @@
 // sheet over the page; the balance confirm dialog still opens above it.
 
 import { needsPayer, recordHousePayment, splitUtilityPayment } from "./house-payment.js";
+import { composeSmsText, describeSmsCost } from "./sms-parts.js";
 
 const PROVIDERS = [
   ["cash", "Cash"],
@@ -240,8 +241,8 @@ export function initRoomActions(deps) {
       "Text tenant",
       `<form class="room-sheet-form" novalidate>
         <p class="status-text">${escapeHtml(room.residentName || "Tenant")}${room.residentPhone ? ` · ${escapeHtml(room.residentPhone)}` : ""}</p>
-        <label>Message<textarea name="message" rows="4" maxlength="320" required></textarea></label>
-        <p class="status-text" data-count>0 / 320</p>
+        <label>Message<textarea name="message" rows="4" maxlength="1000" required></textarea></label>
+        <p class="status-text" data-count>0 / 1000</p>
         <p class="room-sheet-error hidden" data-sheet-error role="alert"></p>
         <div class="action-row"><button type="submit">Send</button></div>
       </form>`
@@ -249,9 +250,19 @@ export function initRoomActions(deps) {
     const form = sheet.querySelector("form");
     const textarea = form.querySelector("textarea");
     const count = form.querySelector("[data-count]");
-    textarea.addEventListener("input", () => {
-      count.textContent = `${textarea.value.length} / 320`;
-    });
+    let pricePerPartKsh = null;
+    const showCount = () => {
+      const cost = describeSmsCost(composeSmsText("", textarea.value), pricePerPartKsh);
+      count.textContent = `${textarea.value.length} / 1000${cost.label ? ` · ${cost.label}` : ""}`;
+      count.classList.toggle("is-multi-sms", cost.parts > 1);
+    };
+    textarea.addEventListener("input", showCount);
+    requestJson("/api/landlord/messages?limit=1")
+      .then((payload) => {
+        pricePerPartKsh = Number(payload?.data?.sms?.pricePerPartKsh) || null;
+        showCount();
+      })
+      .catch(() => {});
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       const message = textarea.value.trim();

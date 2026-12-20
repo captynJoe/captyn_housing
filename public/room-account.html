@@ -11,7 +11,7 @@
       rel="stylesheet"
     />
     <link rel="stylesheet" href="/admin.css?v=044c9c08af" />
-    <link rel="stylesheet" href="/landlord.css?v=cfe8b0c547" />
+    <link rel="stylesheet" href="/landlord.css?v=466899efb4" />
     <script src="/captyn-theme.js?v=6944e37fb6"></script>
     <link rel="stylesheet" href="/captyn-theme.css?v=d9fd4fe626" />
   </head>
@@ -183,6 +183,37 @@
         <summary class="room-account-disclosure-summary"><span>Rent &amp; billing</span></summary>
         <div class="room-account-disclosure-content">
         <p id="room-management-status" class="status-text"></p>
+      <section id="house-billing-panel" class="room-billing-block hidden">
+        <h3>Pause billing</h3>
+        <p id="house-billing-summary" class="status-text"></p>
+        <form id="house-billing-form" class="room-billing-hold-form">
+          <label>
+            Rent
+            <select id="house-billing-rent">
+              <option value="billed">Billed</option>
+              <option value="off">Not billed</option>
+            </select>
+          </label>
+          <label>
+            Utilities
+            <select id="house-billing-utilities">
+              <option value="billed">Billed</option>
+              <option value="off">Not billed</option>
+              <option value="water">Water not billed</option>
+              <option value="electricity">Electricity not billed</option>
+            </select>
+          </label>
+          <label>
+            Until
+            <input id="house-billing-until" type="month" />
+          </label>
+          <label class="room-billing-hold-reason">
+            Reason
+            <input id="house-billing-reason" type="text" maxlength="280" placeholder="Owner's house / staff shop / landlord waiver" />
+          </label>
+          <button id="house-billing-submit" type="submit">Save billing</button>
+        </form>
+      </section>
         <div class="room-management-grid">
           <form id="room-rent-setup-form" class="room-management-form">
             <div class="room-management-form-head">
@@ -269,37 +300,6 @@
             </p>
           </article>
         </div>
-      <section id="house-billing-panel" class="room-billing-block hidden">
-        <h3>Billed or not</h3>
-        <p id="house-billing-summary" class="status-text"></p>
-        <form id="house-billing-form" class="room-billing-hold-form">
-          <label>
-            Rent
-            <select id="house-billing-rent">
-              <option value="billed">Billed</option>
-              <option value="off">Not billed</option>
-            </select>
-          </label>
-          <label>
-            Utilities
-            <select id="house-billing-utilities">
-              <option value="billed">Billed</option>
-              <option value="off">Not billed</option>
-              <option value="water">Water not billed</option>
-              <option value="electricity">Electricity not billed</option>
-            </select>
-          </label>
-          <label>
-            Until
-            <input id="house-billing-until" type="month" />
-          </label>
-          <label class="room-billing-hold-reason">
-            Reason
-            <input id="house-billing-reason" type="text" maxlength="280" placeholder="Owner's house / staff shop / landlord waiver" />
-          </label>
-          <button id="house-billing-submit" type="submit">Save billing</button>
-        </form>
-      </section>
         </div>
       </details>
 

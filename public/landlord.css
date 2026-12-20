@@ -5705,7 +5705,7 @@ body.landlord-caretaker-role [data-dashboard-action="add-tenant"] {
 .room-billing-block {
   display: grid;
   gap: 10px;
-  margin-top: 16px;
+  margin: 16px 0;
 }
 
 .room-sheet label,
